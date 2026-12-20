@@ -1,0 +1,597 @@
+﻿
+using BetterCompass;
+class Items {
+ public HashSet<string> owned=new();
+ public (bool IsUnlocked,int Amount,bool IsCollected,bool IsDeposited) GetData(string id)
+   =>(owned.Contains(id),owned.Contains(id)?1:0,false,false);
+}
+class Settings {
+ public class Switch { public bool Value; }
+ public Switch ShowCollectibles=new(), ShowAllCollectibles=new(), ShowPrerequisiteItems=new();
+ public CollectibleCategory? hidden;
+ public bool IsCategoryEnabled(CollectibleCategory category)=>category!=hidden;
+}
+class PlayerData {
+ public HashSet<string> flags=new();
+ public HashSet<string> scenesVisited=new(),scenesMapped=new();
+ public int silkRegenMax=>0;
+ public Items Tools=new(),Collectables=new(),Relics=new(),ToolEquips=new();
+}
+class ToolItemManager {
+ public static string unlocked;
+ public bool IsUnlocked=>true;
+ public static implicit operator bool(ToolItemManager t)=>t!=null;
+ public static ToolItemManager GetToolByName(string id)=>id==unlocked?new():null;
+ public static ToolItemManager GetCrestByName(string id)=>null;
+}
+class SceneData {
+ public static SceneData instance=new();
+ public SceneData PersistentBools=>this;
+ public HashSet<(string,string)> saved=new();
+ public bool GetValueOrDefault(string scene,string id)=>saved.Contains((scene,id));
+ public bool TryGetValue(string scene,string id,out bool? value){value=GetValueOrDefault(scene,id);return value.Value;}
+}
+class SpriteRenderer {
+ public bool enabled=true,sprite=true;
+ public Color color=new();
+ public class Color {public float a=1;}
+}
+class GameMapScene { public enum States { Hidden, Rough, Full } }
+class Node {
+ public GameMapScene.States InitialState;
+ public bool activeSelf=true,activeInHierarchy=true;
+ public SpriteRenderer Renderer=new();
+ public bool TryGetComponent<T>(out T component) where T:class {
+   component=Renderer as T;return component!=null;
+ }
+ public string Name; public string name=>Name; public bool BoundsSprite,Hidden,IsMapped; public static implicit operator bool(Node n)=>n!=null; }
+class BasicQuestBase { public bool IsAccepted; public static implicit operator bool(BasicQuestBase q)=>q!=null; }
+class FullQuestBase:BasicQuestBase {public bool IsCompleted;}
+struct Vector2{}
+class Tests{
+ // Translation-only hierarchy: the shipped island group transforms have unit scale.
+ record struct Matrix4x4(double x,double y) {
+   public static Matrix4x4 identity => default;
+   public static Matrix4x4 operator *(Matrix4x4 a,Matrix4x4 b)=>new(a.x+b.x,a.y+b.y);
+ }
+
+ class Transform(Transform parentNode,double x,double y,bool room=false) {
+   public Transform parent=parentNode;
+   public Matrix4x4 offset=new(x,y);
+   public Matrix4x4 worldToLocalMatrix=>throw new Exception("detached");
+   public Matrix4x4 localToWorldMatrix=>throw new Exception("detached");
+   public List<Transform> children=new();
+   public int childCount=>children.Count;
+   public Transform GetChild(int i)=>children[i];
+   public bool TryGetComponent<T>(out T value) where T:class {
+     value=room?new GameMapScene() as T:null;return value!=null;
+   }
+   public static implicit operator bool(Transform t)=>t!=null;
+ }
+ record GameMapIsolatedSceneGroup(Transform transform){
+   public static implicit operator bool(GameMapIsolatedSceneGroup g)=>g!=null;
+ }
+ bool IsHidden(GameMapScene room)=>false;
+ Dictionary<Transform,Matrix4x4> drawn=new();
+ void CollectRoom(Transform t,Matrix4x4 matrix,PlayerData save,List<MapSprite> target)
+   =>drawn.Add(t,matrix*MapSprite.LocalMatrix(t));
+ void IslandChecks(string root){
+   var map=new Transform(null,0,0);
+   var mainland=new Transform(map,2,3);
+   var direct=new Transform(mainland,4,5,true);
+   mainland.children.Add(direct);
+   var areas=new Dictionary<string,Transform>();
+   var groups=new Dictionary<string,GameMapIsolatedSceneGroup>();
+   var expected=new Dictionary<Transform,(string group,double x,double y)>();
+   using var json=System.Text.Json.JsonDocument.Parse(File.ReadAllText(root+"/map.json"));
+   var nodes=json.RootElement.EnumerateArray().ToArray();
+   foreach(var node in nodes.Where(n=>n.TryGetProperty("GameMapIsolatedSceneGroup",out _))){
+     var path=node.GetProperty("path").GetString().Split('/');
+     if(!areas.TryGetValue(path[1],out var area))
+       areas[path[1]]=area=new Transform(map,11,-7);
+     var t=new Transform(area,node.GetProperty("x").GetDouble()-11,node.GetProperty("y").GetDouble()+7);
+     area.children.Add(t);
+     groups.Add(path[2],new(t));
+   }
+   foreach(var node in nodes.Where(n=>n.TryGetProperty("map",out _))){
+     var path=node.GetProperty("path").GetString().Split('/');
+     if(path.Length!=4)continue;
+     var parent=groups[path[2]].transform;
+     double x=node.GetProperty("x").GetDouble(),y=node.GetProperty("y").GetDouble();
+     var room=new Transform(parent,x-parent.offset.x-11,y-parent.offset.y+7,true);
+     parent.children.Add(room);
+     expected.Add(room,(path[2],x,y));
+   }
+   if(groups.Count!=10||expected.Count!=109)throw new Exception("island inventory changed");
+   foreach(var key in groups.Keys.Append(null)){
+     drawn.Clear();
+     var g=key==null?null:groups[key];
+     foreach(var a in areas.Values.Append(mainland))CollectArea(a,map,g,null,null);
+     if(key==null){
+       if(drawn.Count!=1||drawn[direct]!=new Matrix4x4(6,8))throw new Exception("return to mainland");
+       continue;
+     }
+     if(drawn.Count!=expected.Values.Count(e=>e.group==key))throw new Exception(key);
+     foreach(var (room,p) in drawn){
+       var e=expected[room];
+       if(e.group!=key||Math.Abs(e.x-p.x)>1e-5||Math.Abs(e.y-p.y)>1e-5)throw new Exception("island projection "+key);
+     }
+   }
+   Console.WriteLine("PASS 10 isolated groups, 109 room transforms and mainland return");
+ }
+ Dictionary<(string,string),(float X,float Y)> livePickupPositions=new();
+ Dictionary<bool,bool> liveCrawlWorms=new();
+ HashSet<string> liveSceneCollected=new();
+ bool IsQuestCompleted(string name)=>quest.IsCompleted;
+ static bool SafeGetBool(PlayerData save,string key)=>save.flags.Contains(key);
+ bool lastFullMapVisible;
+ class RoomRef{public Node Room;public Node RoomObj=>Room;public bool Unlocked=true;public bool IsZoneUnlocked()=>Unlocked;
+   public MapZone Zone; public Node Group;
+ }
+ Dictionary<string,RoomRef> roomsByName=new(StringComparer.OrdinalIgnoreCase);
+ static (int[] TestGroups,bool IsFulfilled) HideRoom(Node n)=>(new int[1],n.Hidden);
+
+ FullQuestBase quest=new();
+ BasicQuestBase ResolveQuest(string s)=>quest;
+// INSERT PRODUCTION METHODS
+ static void Main(string[] args)=>new Tests().Run(args[0]);
+ void Run(string root){
+   foreach(var s in File.ReadLines(root+"/rooms.txt")){
+     var p=s.Split('|'); roomsByName.TryAdd(p[0],new RoomRef{Room=new Node{Name=p[0],BoundsSprite=bool.Parse(p[1])}});
+   }
+   var entries=CollectibleCatalog.WorldEntries;
+   var pins=File.ReadAllLines(root+"/fleas.txt");
+   int n=0;
+   void Check(bool condition,string label){if(!condition)throw new Exception(label);n++;}
+   IslandChecks(root);
+   Check(AreaName(MapZone.UNDERSEA,"Galleon")=="无畏号"&&AreaName(MapZone.UNDERSEA,"Bay_Island")=="加莫加"&&AreaName(MapZone.UNDERSEA,"Bay_Mansion")=="盐沫庄园","shared zone");
+   foreach(var e in entries)Check(!DescribeItemTitle(e).Any(char.IsAsciiLetter)&&DescribeItemTitle(e)!="收集品","Chinese "+e.ItemName);
+   using var zoneInventory=System.Text.Json.JsonDocument.Parse(File.ReadAllText(root+"/rr.json"));
+   foreach(var r in zoneInventory.RootElement.EnumerateArray()){
+     var z=(MapZone)r.GetProperty("zone").GetInt32();
+     if(roomsByName.TryGetValue(r.GetProperty("name").GetString(),out var room) && room.Zone==MapZone.NONE){
+       room.Zone=z;
+       room.Room.InitialState=(GameMapScene.States)r.GetProperty("state").GetInt32();
+     }
+     Check(AreaName(z,null)!="未知区域","missing zone "+z);
+   }
+   var areas=File.ReadLines(Path.Combine(root,"../BetterCompass/tests/scene_areas.txt"))
+     .Skip(1).Select(line=>line.Split('|')).ToDictionary(row=>row[0]);
+   foreach(var (scene,row) in areas){
+     if(scene=="Tut_05")continue; // no standalone map node
+     var room=roomsByName[scene];
+     Check(room.Zone.ToString()==row[1],"map zone "+scene);
+     if(row[2]!="")room.Group=new Node{Name=row[2]};
+   }
+   Check(entries.Count()==239 && pins.Length==29,"inventory");
+   static bool Clean(string text) => !text.Any(c=>char.IsAsciiLetter(c) || c=='(' || c==')') && !text.Contains("上不去");
+   foreach(var entry in entries)
+     Check(ItemBubbleTitle(entry)==$"{DescribeItemTitle(entry)}（{areas[entry.SceneName][3]}）","area "+entry.SceneName);
+   string Title(string scene,string item)=>ItemBubbleTitle(entries.Single(e=>e.SceneName==scene&&e.ItemName==item));
+   var lures = entries.Where(e => e.ItemName == "Fishing Hook").ToArray();
+   Check(lures.Length == 4 && lures.Select(e => e.SceneName).ToHashSet().SetEquals(
+     new[] { "Bay_06", "Bay_Island_Clam", "Bay_Island_Test", "Bay_Island_Twins" }), "lure locations");
+   Check(lures.All(e => DescribePrerequisite(e) == "先接「取回斯奎布拟饵」") &&
+     Title("Bay_Island_Test","Fishing Hook") == "斯奎布拟饵（尖滩礁）", "lure localization");
+   Check(Title("Library_03","Pale_Oil")=="苍白油（低语书库）","arch oil owner");
+   Check(Title("Song_04","Rosary_Set_Large")=="沉甸甸的念珠项链（圣咏殿）","halls override");
+   Check(Title("Song_07","Rosary_Set_Medium")=="念珠项链（圣咏殿）","plain rosary bubble");
+   foreach(var flag in pins){
+     var owner=ResolveFleaOwningRoom(flag,out _);
+     var row=areas.Values.Single(r=>r[4]==flag);
+     Check(owner==roomsByName[row[0]] && BubbleTitle("跳蚤",owner)==$"跳蚤（{row[3]}）","flea bubble "+flag);
+     Check(FleaHint(flag).Length>0 && Clean(FleaHint(flag)),"hint "+flag);
+   }
+   Check(FleaHint("SavedFlea_Greymoor_06").Contains("左塔顶") && FleaHint("CaravanLechSaved").Contains("右墙"),"distinct Greymoor routes");
+   Console.WriteLine("PASS 239 quick-map titles and 29 flea owners, areas and Chinese hints");
+
+   if(n!=1738) throw new Exception("Unexpected title and region inventory");
+   Console.WriteLine($"PASS {n} title and region checks");
+   n=0;
+   var blueLure = entries.Single(e=>e.ItemName=="Mansion Locket");
+   Check(blueLure.RequiredQuest=="Bay Linecaster" && !IsQuestSatisfied(blueLure),"before fishing wish");
+   quest.IsCompleted=true;
+   Check(IsQuestSatisfied(blueLure) && !EndsWithQuest(blueLure),"bedroom after fishing wish");
+   quest.IsCompleted=false;
+   foreach(var e in entries){
+     var note=GetAcquisitionNote(e,out bool complete);
+     Check(Clean(note ?? ""),"note "+e.SceneName+" "+e.ItemName);
+     if(!complete && (!string.IsNullOrEmpty(e.RequiredQuest)||!string.IsNullOrEmpty(e.RequiredPlayerDataBool)))
+       Check(Clean(DescribePrerequisite(e)),"prerequisite "+e.ItemName);
+     if(TryGetAbilityRequirement(e,new PlayerData(),out _,out var ability))
+       Check(Clean(ability) && ability.Contains("（未得）"),"ability "+e.SceneName);
+   }
+   Console.WriteLine($"PASS {n} acquisition, prerequisite and ability checks");
+   n=0;
+   var harp=entries.Single(e=>e.SceneName=="Bone_East_Weavehome" && e.ItemName=="R Weaver Record");
+   Check(GetAcquisitionNote(harp,out _).Contains("测速仪"),"speed trial note");
+   for(int mask=0;mask<4;mask++){
+     var trial=new PlayerData();
+     if((mask&1)!=0) trial.Tools.owned.Add("Flea Brew");
+     ToolItemManager.unlocked=(mask&2)!=0?"Sprintmaster":null;
+     var text=SpeedTrialTools(harp,trial,out bool ready);
+     Check(ready==(mask==3) && text.Contains((mask&1)!=0?"跳蚤秘酿：已有":"跳蚤秘酿：未得")
+       && text.Contains((mask&2)!=0?"丝速脚环：已有":"丝速脚环：未得"),"speed trial "+mask);
+   }
+   ToolItemManager.unlocked=null;
+   Check(entries.Count(e=>SpeedTrialTools(e,new PlayerData(),out _)!=null)==1,"only speed trial harp");
+   foreach(var (id,title,gate) in new[]{
+      ("Weighted Anklet","负重环带","mortKeptWeightedAnklet"),
+      ("Curve Claws","弧爪","antMerchantKilled"),
+      ("Fractured Mask","裂痕面具","antMerchantKilled"),
+      ("Extractor Machine Pins","钢棘","blackThreadWorld"),
+      ("Tack","钉刺","blackThreadWorld")}){
+     var e=entries.Single(x=>x.ItemName==id);
+     var data=new PlayerData();
+     var note=GetAcquisitionNote(e,out bool complete);
+     Check(DescribeItemTitle(e)==title && e.RequiredPlayerDataBool==gate,title);
+     Check(complete && note.Contains(gate=="antMerchantKilled"?"商贩死后":"第三幕"),title+" trigger");
+     Check(!IsCollected(e,data),title+" unowned");
+     if(id=="Extractor Machine Pins"){
+       Check(e.RequiredQuest=="Doctor Curse Cure"&&!IsQuestSatisfied(e),"pins quest");
+       data.Collectables.owned.Add(id);
+     }else{
+       ToolItemManager.unlocked=id;
+       Check(IsCollected(e,data),title+" live unlock");
+       ToolItemManager.unlocked=null;
+       data.Tools.owned.Add(id);
+     }
+     Check(IsCollected(e,data),title+" purchased");
+   }
+   PlayerData save=new();
+   bool Pin(CollectibleEntry e)=>TryResolvePinRoom(e,save,out _,out _);
+   bool Flea(string flag,bool showAll=false){
+     var own=ResolveFleaOwningRoom(flag,out var acc);
+     return ShouldShowFlea(flag,own,acc,save,showAll);
+   }
+   // A working renderer with a nonempty sprite can still be only a dotted outline.
+   var split = entries.Where(e => e.MappedFragment != null).ToArray();
+   var beforeFragments = n;
+   var peakSpool = entries.Single(e=>e.SceneName=="Peak_01" && e.ItemName=="Silk Spool");
+   var peak = roomsByName["Peak_01"];
+   var slabApproach = roomsByName["Peak_01_right_mid"].Room.Renderer;
+   save.scenesVisited.Add("Peak_01");
+   peak.Unlocked=false;
+   Check(Pin(peakSpool),"Slab approach before Peak purchase");
+   peak.Unlocked=true;
+   Check(Pin(peakSpool),"Slab approach retained after Peak purchase");
+   save.scenesVisited.Clear();
+   save.scenesMapped.Add("Peak_01");
+   Check(!Pin(peakSpool),"Slab exception requires personal visit");
+   slabApproach.sprite=false;
+   save=new();
+   foreach(var (child,entranceDoor) in HiddenRoomParentEntrances){
+     foreach(var entry in entries.Where(e=>e.SceneName==child)){
+       Check(entry.MappedFragment==null,"hidden room has no extra survey gate "+child);
+       if(roomsByName.TryGetValue(child,out var interior) && interior.Room.BoundsSprite)continue;
+       foreach(bool mapped in new[]{false,true}){
+         (mapped ? save.scenesMapped : save.scenesVisited).Add(entranceDoor.ParentScene);
+         Check(TryResolvePinRoom(entry,save,out var owner,out var entranceAnchor) && owner==roomsByName[entranceDoor.ParentScene]
+           && entranceAnchor.HasValue && entranceAnchor.Value.DoorX==entranceDoor.DoorX && entranceAnchor.Value.DoorY==entranceDoor.DoorY,"hidden entrance "+child);
+         save=new();
+       }
+     }
+   }
+   foreach(var (child,parent) in DeadEndSideRoomParents){
+     save.scenesVisited.Add(parent);
+     foreach(var entry in entries.Where(e=>e.SceneName==child))Check(Pin(entry),"branch before fragment mapping "+child);
+     save=new();
+   }
+   Console.WriteLine($"PASS {n-beforeFragments} cross-zone, hidden entrance and unfilled branch checks");
+   n=beforeFragments;
+   Check(split.Length == 27 && split.Select(e => e.SceneName).Distinct().Count() == 19, "surveyed pin inventory");
+   Check(split.Single(e=>e.ItemName=="R Bone Record" && e.SceneName=="Bay_Fort_07").MappedFragment=="Bay_Fort_07_Main" &&
+         split.Single(e=>e.SceneName=="Bay_Fort_10").MappedFragment=="Bay_Fort_10_Main","fort fragment identities");
+   var salt = entries.Single(e=>e.ItemName=="Dustpilo");
+   Check(salt.MappedFragment=="Bay_Fort_11_right","salt bomb belongs to right wing");
+   save.scenesVisited.Add("Bay_Fort_11");
+   roomsByName["Bay_Fort_11"].Room.IsMapped=true;
+   roomsByName["Bay_Fort_11_right_brig"].Room.IsMapped=true;
+   Check(!Pin(salt),"left wing and brig cannot reveal right wing");
+   roomsByName["Bay_Fort_11"].Room.IsMapped=false;
+   roomsByName["Bay_Fort_11_right_brig"].Room.IsMapped=false;
+   save=new();
+   save.scenesVisited.Add("Crawl_02");
+   Check(Pin(entries.Single(e=>e.SceneName=="Crawl_02" && e.ItemName=="Heart Piece")) &&
+     !Pin(entries.Single(e=>e.SceneName=="Crawl_02" && e.ItemName=="Rosary_Set_Frayed")),"same room independent pickup visibility");
+   save=new();
+   save.scenesVisited.Add("Cog_04");
+   Check(Pin(entries.Single(e=>e.SceneName=="Cog_07")),"direct branch still visible from parent");
+   save=new();
+   var inventory = zoneInventory.RootElement.EnumerateArray().ToLookup(r=>r.GetProperty("name").GetString());
+   foreach (var e in split){
+     var part = roomsByName[e.MappedFragment];
+     var meta = inventory[e.MappedFragment].Single();
+     Check(meta.GetProperty("state").GetInt32()==1 && meta.GetProperty("zone").GetInt32()==(int)roomsByName[e.SceneName].Zone,
+       "rough fragment in correct area "+e.MappedFragment);
+     save.scenesVisited.Add(e.SceneName);
+     save.scenesVisited.Add(e.MappedFragment);
+     save.scenesMapped.Add(e.SceneName);
+     foreach(var other in split) roomsByName[other.MappedFragment].Room.IsMapped=true;
+     part.Room.IsMapped=false;
+     if(e.AlternateFragment!=null)roomsByName[e.AlternateFragment].Room.IsMapped=false;
+     foreach (bool full in new[]{false,true}){
+       lastFullMapVisible=full;
+       Check(!Pin(e),"rough only "+e.MappedFragment);
+       if(e.AlternateFragment!=null){
+         var alt=roomsByName[e.AlternateFragment];
+         alt.Room.IsMapped=true;
+         Check(Pin(e),"overlap via alternate "+e.AlternateFragment);
+         alt.Unlocked=false;Check(!Pin(e),"locked alternate");alt.Unlocked=true;
+         alt.Room.Hidden=true;Check(!Pin(e),"hidden alternate");alt.Room.Hidden=false;
+         alt.Room.Renderer.sprite=false;Check(!Pin(e),"blank alternate");alt.Room.Renderer.sprite=true;
+         alt.Room.IsMapped=false;
+       }
+       Check(TryResolvePinRoom(e,save,out var original,out var doorAnchor,true) && original==roomsByName[e.SceneName] &&
+         doorAnchor.HasValue==(e.PersistId=="BayFortMemoryLocket"),"global selects current pickup location "+e.SceneName);
+       part.Room.IsMapped=true;
+       Check(TryResolvePinRoom(e,save,out original,out doorAnchor) && original==roomsByName[e.SceneName] &&
+         doorAnchor.HasValue==(e.PersistId=="BayFortMemoryLocket"),"filled fragment "+e.MappedFragment);
+       part.Room.Hidden=true; Check(!Pin(e),"hidden fragment "+e.MappedFragment); part.Room.Hidden=false;
+       part.Unlocked=false; Check(!Pin(e),"locked fragment "+e.MappedFragment); part.Unlocked=true;
+       part.Room.Renderer.sprite=false; Check(!Pin(e),"blank fragment "+e.MappedFragment); part.Room.Renderer.sprite=true;
+       part.Room.Renderer.enabled=false; Check(!Pin(e),"disabled fragment "+e.MappedFragment); part.Room.Renderer.enabled=true;
+       part.Room.Renderer.color.a=0; Check(!Pin(e),"transparent fragment "+e.MappedFragment); part.Room.Renderer.color.a=1;
+       part.Room.IsMapped=false;
+     }
+     lastFullMapVisible=false;
+     save=new();
+   }
+   slabApproach.sprite=true;
+   Console.WriteLine($"PASS {n-beforeFragments} independent fragment checks on both map views");
+   n=beforeFragments;
+   // Run the original owner/entrance tests with surveyed fragments, still requiring owner access.
+   foreach(var e in split) roomsByName[e.MappedFragment].Room.IsMapped=true;
+   foreach(var e in entries){
+     Check(!Pin(e),"unvisited "+e.SceneName);
+     var own=e.SceneName=="Tut_05"?"Tut_04":e.SceneName;
+     save.scenesVisited.Add(own);
+     if(SplitSectionRequiredAccessRooms.TryGetValue((e.SceneName,e.ItemName),out string access)){
+       Check(!Pin(e),"split "+own);
+       save.scenesVisited.Add(access); roomsByName[access].Unlocked=false;
+       Check(!Pin(e),"locked access "+access);roomsByName[access].Unlocked=true;
+     }
+     Check(Pin(e),"visit "+own+" "+e.ItemName);
+     save.scenesMapped.UnionWith(save.scenesVisited);save.scenesVisited.Clear();
+     Check(Pin(e)==(own!="Library_03"),"mapped "+own);
+     save=new();
+   }
+   foreach(var e in entries){
+     if(!roomsByName.TryGetValue(e.SceneName,out var node)||!node.Room.BoundsSprite)continue;
+     node.Unlocked=false;
+     save.scenesMapped.Add(e.SceneName);
+     Check(!Pin(e),"mapped alone locked "+e.SceneName);
+     save=new();save.scenesVisited.Add(e.SceneName);
+     if(SplitSectionRequiredAccessRooms.TryGetValue((e.SceneName,e.ItemName),out var access)){
+       Check(!Pin(e),"locked split "+e.SceneName);
+       save.scenesVisited.Add(access);roomsByName[access].Unlocked=false;
+       Check(!Pin(e),"both locked "+access);roomsByName[access].Unlocked=true;
+     }
+     string fragment=ownFragment(e.SceneName);
+     Check(Pin(e)==(fragment!=null),"locked "+e.SceneName);
+     if(fragment!=null){
+       var part=roomsByName[fragment];
+       part.Unlocked=false; Check(!Pin(e),"no adjacent map "+fragment);part.Unlocked=true;
+       part.Room.Hidden=true;Check(!Pin(e),"hidden fragment "+fragment);part.Room.Hidden=false;
+       var sr=part.Room.Renderer;
+       sr.sprite=false;Check(!Pin(e),"blank "+fragment);sr.sprite=true;
+       sr.enabled=false;Check(!Pin(e),"disabled "+fragment);sr.enabled=true;
+       sr.color.a=0;Check(!Pin(e),"transparent "+fragment);sr.color.a=1;
+       part.Room.activeSelf=false;Check(!Pin(e),"inactive minimap "+fragment);part.Room.activeSelf=true;
+       lastFullMapVisible=true;part.Room.activeInHierarchy=false;
+       Check(!Pin(e),"inactive map parent "+fragment);part.Room.activeInHierarchy=true;
+       Check(Pin(e),"drawn "+fragment);lastFullMapVisible=false;
+     }
+     node.Room.Hidden=true;Check(!Pin(e),"story "+e.SceneName);node.Room.Hidden=false;
+     node.Unlocked=true;save=new();
+   }
+   string ownFragment(string room)=>room switch {
+     "Library_03"=>"Library_03_left","Library_02"=>"Library_02_top","Peak_01"=>"Peak_01_right_mid",_=>null
+   };
+   var slab=roomsByName.Where(p=>p.Key.StartsWith("Slab_")).ToArray();
+   foreach(var (name,node) in slab){node.Unlocked=false; save.scenesVisited.Add(name);}
+   var slabPins=entries.Where(e=>e.SceneName.StartsWith("Slab_")).ToArray();
+   Check(slabPins.Count(e=>e.Category==CollectibleCategory.RosaryBundle)==3,"Slab rosary fixtures");
+   foreach(var e in slabPins) Check(!Pin(e),"visited on black Slab map "+e.SceneName);
+   foreach(var flag in pins.Where(f=>f.StartsWith("SavedFlea_Slab_"))) Check(!Flea(flag),"locked "+flag);
+   foreach(var (name,node) in slab) node.Unlocked=true;
+   foreach(var e in slabPins) Check(Pin(e),"Slab after purchase "+e.SceneName);
+   save=new();
+   var pale=entries.Single(e=>e.SceneName=="Library_03"&&e.ItemName=="Pale_Oil");
+   Check(GetAcquisitionNote(pale,out _)=="需从低语书库推箱解谜进入","arch oil note");
+   roomsByName["Library_03"].Unlocked=false;
+   save.scenesVisited.UnionWith(new[]{"Song_20","Library_03_left","Library_03_tunnel","Library_01"});
+   Check(!Pin(pale),"fragments");
+   save.scenesVisited.Add("Library_03");
+   Check(TryResolvePinRoom(pale,save,out var exact,out var anchor)&&exact.Room.Name=="Library_03"&&!anchor.HasValue&&pale.WorldX==8.18f&&pale.WorldY==41.53f&&pale.SceneWidth==117&&pale.SceneHeight==64,"oil projection");
+   roomsByName["Library_03"].Unlocked=true;
+   roomsByName["Library_03_left"].Unlocked=false;
+   Check(!Pin(pale),"library alone does not draw the arch");
+   roomsByName["Library_03_left"].Unlocked=true;save=new();
+   var locket=entries.Single(e=>e.SceneName=="Bellway_City"&&e.ItemName=="Crest Socket Unlocker");
+   Check(GetAcquisitionNote(locket,out _)=="需从低语书库绕行进入上层通道","upper bellway note");
+   save.scenesVisited.UnionWith(new[]{"Song_20","Bellway_City"});
+   Check(Pin(locket),"same-room trapdoor bellway locket stays visible");
+   save=new();
+   var branches=DeadEndSideRoomParents.Select(p=>(p.Key,p.Value)).Concat(DirectBranchParents.SelectMany(p=>p.Value.Select(v=>(p.Key,v))));
+   foreach(var (child,parent) in branches){
+     save.scenesVisited.Add(parent);
+     foreach(var e in entries.Where(e=>e.SceneName==child)) Check(Pin(e),parent+"->"+child);
+     save=new();
+   }
+   foreach(var flag in pins){
+     Check(!Flea(flag),"unvisited "+flag);
+     var room=flag switch {"CaravanLechSaved"=>"Greymoor_24","tamedGiantFlea"=>"Arborium_08",_=>flag[10..]};
+     save.scenesVisited.Add(room);
+     Check(Flea(flag)==(room!="Under_23"),"own "+flag+" "+room);
+     save=new();
+     foreach(var parent in branches.Where(p=>p.Item1==room).Select(p=>p.Item2).Append(FleaSubRoomParents.GetValueOrDefault(room)).Where(s=>s!=null)){
+       save.scenesVisited.Add(parent); Check(Flea(flag),"flea "+parent+"->"+room);save=new();
+     }
+   }
+   save.scenesVisited.Add("Under_05");Check(!Flea("SavedFlea_Under_23"),"flea split");
+   save.scenesVisited.Add("Greymoor_03");Check(!Pin(entries.First(e=>e.SceneName=="Ant_08")),"no transitive reveal");
+   save.scenesVisited.Add("Hang_08"); Check(Pin(entries.First(e=>e.SceneName=="Hang_17b")),"reserve"); Check(!Pin(entries.First(e=>e.SceneName=="Hang_12")),"not neighbour");
+
+   foreach(var (parent,child) in new[]{("Song_20","Library_03"),("Dock_03","Dock_03b"),("Slab_23","Slab_Cell_Quiet"),("Shadow_08","Shadow_27")}){
+     save=new();save.scenesVisited.Add(parent);
+     var e=entries.First(e=>e.SceneName==child);
+     Check(!Pin(e),"exit "+child);
+     roomsByName[child].Unlocked=false; Check(!Pin(e),"locked "+child);
+     roomsByName[child].Unlocked=true; save.scenesVisited.Add(child);
+     Check(TryResolvePinRoom(e,save,out var rr,out var a)&&!a.HasValue&&rr.Room.Name==child,"own "+child);
+   }
+   save=new();save.scenesVisited.Add("Arborium_01");Check(!Flea("tamedGiantFlea"),"one way");
+   save.scenesVisited.Add("Tube_Hub"); roomsByName["Song_Tower_01"].Room.Hidden=true;
+   Check(!Pin(entries.First(e=>e.SceneName=="Song_Tower_01")),"story hide");
+   var oil=entries.First(e=>e.SceneName=="Song_09b");
+   var nectar=entries.First(e=>e.SceneName=="Ant_08");
+   quest.IsAccepted=true;Check(!IsQuestSatisfied(oil)&&IsQuestSatisfied(nectar),"turn-in");
+   quest.IsCompleted=true;Check(IsQuestSatisfied(oil)&&!IsQuestSatisfied(nectar),"reward");
+   Console.WriteLine($"PASS {n} checks: {entries.Length} catalog entries, {pins.Length} native pins, direct branches, locked and split sections, quest reward");
+   if(n!=1672) throw new Exception("Unexpected baseline count");
+   n=0;
+   save=new();quest=new();
+   foreach(var node in roomsByName.Values) node.Unlocked=false;
+   var settings=new Settings();
+   settings.ShowCollectibles.Value=true;
+   Check(Visible(settings,save).Count==0,"default locked");
+   settings.ShowAllCollectibles.Value=true;
+   settings.ShowCollectibles.Value=false;
+   Check(!OverlayEnabled(settings)&&Visible(settings,save).Count==0,"master hides all pins");
+   settings.ShowCollectibles.Value=true;
+   var visible=Visible(settings,save);
+   foreach(var e in entries)
+     Check(visible.Contains(e)==(e.SceneName!="Song_Tower_01"),"global "+e.SceneName+" "+e.ItemName);
+   roomsByName["Song_Tower_01"].Room.Hidden=false;
+   Check(Visible(settings,save).Count==entries.Length,"every catalog entry");
+   Check(TryResolvePinRoom(pale,save,out var arch,out var door,true)&&arch.Room.Name=="Library_03"&&!door.HasValue,"global arch projection");
+   Check(TryResolvePinRoom(entries.First(e=>e.SceneName=="Tut_05"),save,out var parentRoom,out var entrance,true)
+     &&parentRoom.Room.Name=="Tut_04"&&entrance.HasValue,"global entrance fallback");
+   foreach(var flag in pins){
+     Check(Flea(flag,true),"global "+flag);
+     save.flags.Add(flag);
+     Check(!Flea(flag,true),"rescued "+flag);
+   }
+   foreach(var category in new[]{CollectibleCategory.RosaryBundle,CollectibleCategory.Tool,CollectibleCategory.Key}){
+     settings.hidden=category;
+     Check(Visible(settings,save).SetEquals(entries.Where(e=>e.Category!=category)),"filter "+category);
+   }
+   settings.hidden=null;
+   var picked=entries.First(e=>!string.IsNullOrEmpty(e.PersistId));
+   liveSceneCollected.Add(picked.SceneName+"|"+picked.PersistId);
+   save.Tools.owned.Add("Weighted Anklet");
+   Check(!Visible(settings,save).Contains(picked),"live pickup");
+   Check(!Visible(settings,save).Any(e=>e.ItemName=="Weighted Anklet"),"owned tool");
+   quest.IsCompleted=true;
+   Check(!Visible(settings,save).Any(e=>e.SceneName=="Bone_10"&&e.Category==CollectibleCategory.MemoryLocket),"exclusive reward");
+   settings.ShowAllCollectibles.Value=false;
+   Check(Visible(settings,save).Count==0,"restore exploration");
+   Console.WriteLine($"PASS {n} global visibility checks");
+   n=0;
+   foreach(var node in roomsByName.Values){node.Unlocked=true;node.Room.IsMapped=false;}
+   var eggs=entries.Where(e=>e.ItemName=="Bay Gull Egg").OrderBy(e=>e.WorldX).ToArray();
+   var seal=entries.Single(e=>e.SceneName=="Aspid_01");
+   Check(eggs.Length==6 && eggs[2].AlternateFragment=="Bay_02_Bot" && eggs[4].AlternateFragment=="Bay_02_Mid"
+     && eggs[5].AlternateFragment=="Bay_02_Mid" && seal.AlternateFragment=="Aspid_01_mid"
+     && entries.Count(e=>e.AlternateFragment!=null)==4,"four overlapping pickups only");
+   var berry=entries.Single(e=>e.SceneName=="Tut_02" && e.ItemName=="Mossberry");
+   var flower=entries.Single(e=>e.SceneName=="Shellwood_02" && e.ItemName=="Shell Flower");
+   var outline = roomsByName["Bay_02_Mid"];
+   foreach(bool full in new[]{false,true}){
+     lastFullMapVisible=full;save=new();quest=new();settings.ShowPrerequisiteItems.Value=false;
+     Check(!Visible(settings,save).Any(),"no active quests or exploration");
+     var subLocket=entries.Single(e=>e.PersistId=="BayFortMemoryLocket");
+     save.scenesVisited.Add("Bay_Fort_07");
+     Check(!Visible(settings,save).Contains(subLocket),"unexplored fort fragment hides submarine");
+     roomsByName["Bay_Fort_07_Main"].Room.IsMapped=true;
+     Check(Visible(settings,save).Contains(subLocket) && TryResolvePinRoom(subLocket,save,out _,out var hatch) &&
+       hatch.HasValue && hatch.Value.DoorX==111.83f && hatch.Value.DoorY==11.81f,"submarine entrance before departure");
+     quest.IsAccepted=true;
+     Check(Visible(settings,save).Contains(subLocket) && TryResolvePinRoom(subLocket,save,out _,out var fallback) &&
+       !fallback.HasValue && subLocket.WorldX==6.63f && subLocket.WorldY==10.28f,"departed fort pickup");
+     liveSceneCollected.Add("Bay_Fort_Sub|BayFortMemoryLocket");
+     Check(!Visible(settings,save).Contains(subLocket),"shared submarine pickup after departure");
+     quest.IsAccepted=false;
+     Check(!Visible(settings,save).Contains(subLocket),"shared submarine pickup before departure");
+     liveSceneCollected.Remove("Bay_Fort_Sub|BayFortMemoryLocket");
+     roomsByName["Bay_Fort_07_Main"].Room.IsMapped=false;
+     save=new();
+     settings.ShowPrerequisiteItems.Value=true;
+     Check(!Visible(settings,save).Any(),"prerequisite switch alone grants no exploration");
+     save.scenesVisited.Add("Bay_02");
+     roomsByName["Bay_02_Bot"].Room.IsMapped=true;
+     Check(Visible(settings,save).Where(e=>e.ItemName=="Bay Gull Egg").ToHashSet().SetEquals(new[]{eggs[1],eggs[2]}),
+       "explored only, includes alternate");
+     roomsByName["Bay_02_Bot"].Room.IsMapped=false;
+     save=new();settings.ShowPrerequisiteItems.Value=false;quest.IsAccepted=true;
+     var early=Visible(settings,save);
+     Check(eggs.All(early.Contains) && early.Contains(berry) && early.Contains(flower),"accepted targets on purchased outlines");
+     Check(!early.Contains(seal) && !early.Contains(salt) && !early.Contains(oil) &&
+       !early.Any(e=>e.SceneName=="Bay_Fort_07" || e.SceneName=="Bay_06" || e.SceneName=="Crawl_03"),
+       "no ordinary items, rewards, hidden rooms or blank areas");
+     var hiddenBerry=entries.Single(e=>e.SceneName=="Bone_05b" && e.ItemName=="Mossberry");
+     Check(!early.Contains(hiddenBerry),"a neighbouring outline cannot reveal a hidden berry");
+     save.scenesVisited.Add("Bone_05b");
+     Check(Visible(settings,save).Contains(hiddenBerry),"normal berry visibility after visit");
+     save.scenesVisited.Clear();
+     Check(early.All(e=>e.Category==CollectibleCategory.Mossberry ||
+       IsQuestTargetCategory(e.Category) && !string.IsNullOrEmpty(e.RequiredQuest)),"only quest items");
+     outline.Unlocked=false;Check(!Visible(settings,save).Contains(eggs[0]),"locked region");outline.Unlocked=true;
+     outline.Room.Renderer.sprite=false;Check(!Visible(settings,save).Contains(eggs[0]),"missing outline");outline.Room.Renderer.sprite=true;
+     roomsByName["Bay_02"].Unlocked=false;Check(!Visible(settings,save).Any(e=>e.ItemName=="Bay Gull Egg"),"unpurchased");roomsByName["Bay_02"].Unlocked=true;
+     roomsByName["Bay_02"].Room.Hidden=true;Check(!Visible(settings,save).Any(e=>e.ItemName=="Bay Gull Egg"),"hidden by story");roomsByName["Bay_02"].Room.Hidden=false;
+     save.Collectables.owned.Add("Bay Gull Egg");
+     liveSceneCollected.Add("Bay_02|"+eggs[0].PersistId);
+     Check(Visible(settings,save).Count(e=>e.ItemName=="Bay Gull Egg")==5,"per-pickup removal");
+     liveSceneCollected.Remove("Bay_02|"+eggs[0].PersistId);
+     quest.IsCompleted=true;
+     Check(!Visible(settings,save).Contains(berry),"no post-quest berry preview");
+     save.scenesVisited.UnionWith(new[]{"Tut_02","Bay_02","Shellwood_02"});
+     outline.Room.IsMapped=true;settings.ShowPrerequisiteItems.Value=true;
+     var after=Visible(settings,save);
+     Check(after.Contains(berry) && !after.Contains(flower) && !after.Any(e=>e.ItemName=="Bay Gull Egg"),"berries remain after turn-in");
+     outline.Room.IsMapped=false;
+   }
+   Console.WriteLine($"PASS {n} quest outline and overlap checks");
+   n=0;
+   var flags=SceneData.instance.saved;
+   foreach(var (scene,item,flag,x,y) in new[]{
+       ("Bone_15","Skull King Fragment","skullKingDefeated",98.58f,13.64f),
+       ("Bone_East_08","Beastfly Remains","defeatedBoneFlyerGiantGolemScene",80.94f,7.07f),
+       ("Coral_29","Zap Imbuement","defeatedZapCoreEnemy",175.79f,23.21f),
+       ("Slab_16","Slab Key B","slab_cloak_battle_completed",25.45f,18.2f),
+       ("Ward_07","Ward Boss Key","Junk Hatch",12.93f,7.16f),
+       ("Weave_03","White Ring","Boss Scene",14.42f,19.34f)}){
+     var e=entries.Single(e=>e.SceneName==scene && e.ItemName==item);
+     save=new();quest=new();settings=new();settings.ShowCollectibles.Value=true;
+     Check(PickupPosition(e,save)==(e.WorldX,e.WorldY),"initial "+item);
+     if(flag.Contains(' '))flags.Add((scene,flag));else save.flags.Add(flag);
+     Check(PickupPosition(e,save)==(x,y) && !IsCollected(e,save),"unclaimed return "+item);
+     Check(!Visible(settings,save).Contains(e),"state alone cannot reveal "+item);
+     settings.ShowAllCollectibles.Value=true;
+     Check(Visible(settings,save).Contains(e),"reward remains "+item);
+     livePickupPositions[(scene,item)]=(12f,4f);
+     Check(PickupPosition(e,save)==(12f,4f),"active pickup wins "+item);
+     livePickupPositions.Clear();
+     flags.Add((scene,item=="Slab Key B"?"Collectable Item Pickup Return":e.PersistId));
+     Check(!Visible(settings,save).Contains(e),"collected return "+item);
+     flags.Clear();
+   }
+   save=new();quest=new();settings.ShowAllCollectibles.Value=false;
+   save.scenesVisited.UnionWith(new[]{"Bone_15","Crawl_03"});
+   var crown=entries.Single(e=>e.ItemName=="Skull King Fragment");
+   save.flags.Add("skullKingDefeated");quest.IsAccepted=true;
+   Check(Visible(settings,save).Contains(crown),"defeat is not collection");
+   save.Collectables.owned.Add(crown.ItemName);
+   Check(!Visible(settings,save).Contains(crown),"held crown hidden");
+   var worms=entries.Where(e=>e.SceneName=="Crawl_03"&&e.PersistId=="Bone Worm BlueBlood").ToArray();
+   Check(worms.Length==2&&!Visible(settings,save).Overlaps(worms),"blood requires act");
+   save.flags.Add("blackThreadWorld");
+   Check(Visible(settings,save).IsSupersetOf(worms),"two tunnels");
+   liveCrawlWorms[true]=true;liveCrawlWorms[false]=false;
+   var left=Visible(settings,save);
+   Check(left.Contains(worms.Single(e=>e.WorldX==127.59f))&&!left.Contains(worms.Single(e=>e.WorldX==159.2f)),"independent live worms");
+   Console.WriteLine($"PASS {n} pickup variants and collection checks");
+ }
+}

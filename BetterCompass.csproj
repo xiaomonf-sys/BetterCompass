@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Version>1.1.0</Version>
+    <ManagedDir>$(SilksongDir)\Hollow Knight Silksong_Data\Managed</ManagedDir>
+    <BepInExDir>$(SilksongDir)\BepInEx</BepInExDir>
+  </PropertyGroup>
+
+  <!-- Compile against the installed build, including its BepInEx 5/HarmonyX ABI. -->
+  <ItemGroup>
+    <GameAssembly Include="UnityEngine.Physics2DModule;UnityEngine.AnimationModule" />
+    <GameAssembly Include="Assembly-CSharp;Assembly-CSharp-firstpass;PlayMaker;TeamCherry.SharedUtils;TeamCherry.NestedFadeGroup;TeamCherry.TK2D;Unity.Addressables;Unity.ResourceManager;UnityEngine;UnityEngine.AssetBundleModule;UnityEngine.CoreModule;UnityEngine.UIModule;UnityEngine.UI;UnityEngine.ImageConversionModule;UnityEngine.InputLegacyModule;UnityEngine.TextRenderingModule" />
+    <Reference Include="@(GameAssembly)">
+      <HintPath>$(ManagedDir)\%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx;0Harmony">
+      <HintPath>$(BepInExDir)\core\%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <EmbeddedResource Include="Assets\fishing_tab_icon.png" LogicalName="BetterCompass.fishing_tab_icon.png" />
+    <EmbeddedResource Include="Assets\Knight.png" LogicalName="BetterCompass.Knight.png" />
+    <EmbeddedResource Include="Assets\Cocoon.png" LogicalName="BetterCompass.Cocoon.png" />
+  </ItemGroup>
+
+  <Target Name="DeployBetterCompass" AfterTargets="Build" Condition="'$(Configuration)' == 'Release' and '$(Deploy)' == 'true'">
+    <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb"
+          DestinationFolder="$(BepInExDir)\plugins\BetterCompass" />
+  </Target>
+</Project>
