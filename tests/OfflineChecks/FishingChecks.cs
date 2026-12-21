@@ -267,6 +267,17 @@ internal static class FishingChecks
             && !Locked("124") && Locked("265"),"Fishing: lock transitions and abyss act gate");
         check(FishingCatalog.DistanceSquared(5,2,16)==4 && FishingCatalog.DistanceSquared(-10,2,16)==8,
             "Fishing: distance to segment, not midpoint");
+        var multiFish = FishingCatalog.Fish.First(f => f.Regions.Count >= 2 && f.Spots.Select(s => s.Region).Distinct().Count() >= 2);
+        var regionA = multiFish.Regions[0];
+        var regionB = multiFish.Regions[1];
+        var spotA = multiFish.Spots.First(s => s.Region == regionA);
+        var spotB = multiFish.Spots.First(s => s.Region == regionB);
+        check(FishingJournal.CenterCandidate(spotA, multiFish.Asset, regionA)
+            && !FishingJournal.CenterCandidate(spotA, multiFish.Asset, regionB)
+            && FishingJournal.CenterCandidate(spotB, multiFish.Asset, regionB)
+            && FishingJournal.CenterCandidate(spotA, multiFish.Asset, null)
+            && FishingJournal.CenterCandidate(spotB, multiFish.Asset, null),
+            "Fishing: targeted region restricts center candidates without hiding null-region fallback");
         var normal=FishingOverlayArt.Rectangle(240,48,false);
         var hot=FishingOverlayArt.Rectangle(240,48,true);
         var chains=FishingOverlayArt.Chains(192);

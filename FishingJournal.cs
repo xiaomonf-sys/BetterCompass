@@ -57,8 +57,9 @@ internal sealed class FishingJournal
         return waters.Where(s => !(RaftClosed && s.Id == "260") && (!showAllWaters || s.Id != duplicate));
     }
 
-    internal static bool CenterCandidate(FishingSpot spot, string asset) =>
-        asset != null && spot.Pool.Lures.ContainsKey(FishingCatalog.ByAsset[asset].Name);
+    internal static bool CenterCandidate(FishingSpot spot, string asset, string region = null) =>
+        asset != null && (region == null || spot.Region == region) &&
+        spot.Pool.Lures.ContainsKey(FishingCatalog.ByAsset[asset].Name);
 
     internal IEnumerable<string> Regions(FishInfo fish) => RaftClosed
         ? fish.Regions.Where(r => r != "地下海") : fish.Regions;

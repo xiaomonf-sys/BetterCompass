@@ -26,6 +26,7 @@ internal static class FishingMapOverlay
     private static readonly Dictionary<int,Texture2D> Textures = new();
     private static GameMap indexed;
     private static string asset;
+    private static string trackedRegion;
     private static FishingJournal indexedJournal;
     private static bool indexedAll;
     private static PlayerData indexedSave;
@@ -89,11 +90,12 @@ internal static class FishingMapOverlay
     private static void Index(GameMap map, GameManager gm, bool showAllWaters)
     {
         var tracked = FishingTrackingState.TrackedFishAsset;
+        var region = FishingTrackingState.TrackedRegion;
         var save = gm ? gm.playerData : null;
         int slot = gm ? gm.profileID : -1;
         var journal = map && save != null && (showAllWaters || tracked != null) && gm.sceneName != "Menu_Title"
             ? FishingTrackingState.Journal(gm) : null;
-        if (indexed == map && asset == tracked && indexedAll == showAllWaters &&
+        if (indexed == map && asset == tracked && trackedRegion == region && indexedAll == showAllWaters &&
             indexedJournal == journal && indexedSave == save && indexedSlot == slot) return;
         indexedSave = save;
         indexedSlot = slot;
@@ -105,6 +107,7 @@ internal static class FishingMapOverlay
         rising = null;
         indexed = map;
         asset = tracked;
+        trackedRegion = region;
         Segments.Clear();
         DetachedSpot = null;
         if (journal == null) return;
@@ -171,7 +174,7 @@ internal static class FishingMapOverlay
         foreach (var s in Segments)
         {
             if (!scope.IncludesWater(s.Group, s.Spot)) continue;
-            if (!FishingJournal.CenterCandidate(s.Spot,asset)) continue;
+            if (!FishingJournal.CenterCandidate(s.Spot,asset,trackedRegion)) continue;
             float d = FishingCatalog.DistanceSquared(player.x-s.Center.x, player.y-s.Center.y, s.Width);
             if (d < best) { best = d; nearest = s; }
         }

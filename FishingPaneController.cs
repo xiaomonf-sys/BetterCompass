@@ -244,7 +244,7 @@ internal sealed class FishingPaneController : InventoryItemManager
         FinishReturn();
         var ia = GameManager.UnsafeInstance.inputHandler.inputActions;
         menuKey = ia.MenuSubmit.WasPressed && !ia.Jump.WasPressed;
-        if (FishingTrackingState.TrackedFishAsset == cell.Data.Fish.Asset)
+        if (FishingTrackingState.IsTracking(cell.Data.Fish.Asset, cell.Data.Region))
             FishingTrackingState.StopTracking();
         else
         {
@@ -365,8 +365,9 @@ internal sealed class FishingPaneController : InventoryItemManager
                 break;
             case FishingHold.Phase.Commit:
                 string asset = action.Data.Fish.Asset;
+                string region = action.Data.Region;
                 StopAction();
-                FishingTrackingState.StartTrackingFish(asset);
+                FishingTrackingState.StartTrackingFish(asset, region);
                 break;
         }
     }
@@ -381,7 +382,7 @@ internal sealed class FishingPaneController : InventoryItemManager
     private void Button()
     {
         nextKey = Time.unscaledTimeAsDouble + .2;
-        bool tracked = FishingTrackingState.TrackedFishAsset == cells[selected].Data.Fish.Asset;
+        bool tracked = FishingTrackingState.IsTracking(cells[selected].Data.Fish.Asset, cells[selected].Data.Region);
         key.text = ResolveConfirmKeyName(menuKey);
         float w = key.text.Length <= 2 ? 1.12f : Mathf.Max(1.85f,.55f + key.text.Length * .28f);
         float x = tracked ? 11.8f : 12.48f;
