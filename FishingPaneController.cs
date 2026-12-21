@@ -141,7 +141,7 @@ internal sealed class FishingPaneController : InventoryItemManager
             cell.Caught = caughtAssets.Contains(fish.Asset);
             cell.Availability = cell.Index == requested && FishingTrackingState.PendingSpot != null
                 ? FishingCatalog.EvaluateAvailability(fish.Asset, FishingTrackingState.PendingSpot)
-                : fish.Availability;
+                : FishingCatalog.EvaluateAvailability(fish.Asset, null, cell.Data.Region);
         }
         foreach (var row in rows) row.gameObject.SetActive(false);
         top = journal.Scroll(selected, top);
@@ -181,7 +181,7 @@ internal sealed class FishingPaneController : InventoryItemManager
         title.text = cell.Caption;
         string condition = cell.Availability.IsLocked ? cell.Availability.Condition : "已解锁，当前可钓";
         body.text = "所在区域　" + string.Join("、",journal.Regions(fish)) +
-            "\n\n所需饵具　" + string.Join(" / ",fish.Lures) + "\n\n解锁条件　" + condition;
+            "\n\n所需饵具　" + string.Join(" / ",FishingCatalog.LuresForRegion(fish, cell.Data.Region)) + "\n\n解锁条件　" + condition;
         Button();
     }
 

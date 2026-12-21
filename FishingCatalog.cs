@@ -121,14 +121,18 @@ public static partial class FishingCatalog
 
     internal static bool Caught(bool deposited, int amount) => deposited || amount > 0;
 
-    // A species is available if any route works. A local popup tests just its own water.
-    internal static FishingAvailability Evaluate(FishInfo fish, FishingSpot spot, Func<string,bool> flag)
+    internal static IReadOnlyList<string> LuresForRegion(FishInfo fish, string region) =>
+        string.IsNullOrEmpty(region) ? fish.Lures
+        : fish.Spots.Where(s => s.Region == region).Select(s => s.LureFor(fish)).Distinct().ToArray();
+
+    // A species is available if any route in the requested scope works.
+    internal static FishingAvailability Evaluate(FishInfo fish, FishingSpot spot, Func<string,bool> flag, string region = null)
     {
         if (!flag("Linecaster")) return new("在盐沫庄园接取「捕捞者仪式」，领取投线器和基础饵具");
         string first = null;
         foreach (var s in fish.Spots)
         {
-            if (spot != null && s != spot) continue;
+            if (spot != null ? s != spot : region != null && s.Region != region) continue;
             string reason = Requirement(s, s.LureFor(fish), flag);
             if (reason == null) return new("");
             first ??= reason;

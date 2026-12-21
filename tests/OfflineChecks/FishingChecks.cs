@@ -261,6 +261,15 @@ internal static class FishingChecks
             Locked("258") && Locked("260") && Locked("124") &&
             !FishingCatalog.Evaluate(FishingCatalog.ByAsset["Reelbug Bone Worm Tiny"],null!,flags.Contains).IsLocked,
             "Fishing: local chains, alternative ordinary water, story, boss and ability gates");
+        var chusk = FishingCatalog.ByAsset["Reelbug Bone Worm Tiny"];
+        check(FishingCatalog.Evaluate(chusk, null!, flags.Contains, "深坞").IsLocked
+            && FishingCatalog.Evaluate(chusk, null!, flags.Contains, "深坞").Condition.Contains("22种")
+            && FishingCatalog.Evaluate(chusk, null!, flags.Contains, "远野").IsLocked
+            && FishingCatalog.Evaluate(chusk, null!, flags.Contains, "深渊").IsLocked
+            && !FishingCatalog.Evaluate(chusk, null!, flags.Contains, "苔藓洞穴").IsLocked
+            && string.Join(",", FishingCatalog.LuresForRegion(chusk, "深坞")) == "熔岩饵"
+            && string.Join(",", FishingCatalog.LuresForRegion(chusk, "苔藓洞穴")) == "普通饵",
+            "Fishing: region cells evaluate local lock state and regional lures");
         flags.UnionWith(new[]{"hasLavaLure","HasLocketLure","defeatedPhantom","upgradedSeafarerCrest",
             "DiscoveredLocation_Raft","hasHarpoonDash"});
         check(!Locked("055") && !Locked("009","蓝血饵") && !Locked("190") && !Locked("258") && !Locked("260")

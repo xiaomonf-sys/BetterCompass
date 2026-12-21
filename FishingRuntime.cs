@@ -67,7 +67,7 @@ public static partial class FishingCatalog
             FishingHistory.Contains(gm.profileID, item.Asset);
     }
 
-    public static FishingAvailability EvaluateAvailability(string fishAsset, FishingSpot spot = null)
+    public static FishingAvailability EvaluateAvailability(string fishAsset, FishingSpot spot = null, string region = null)
     {
         var gm = GameManager.UnsafeInstance;
         var pd = gm?.playerData;
@@ -82,7 +82,7 @@ public static partial class FishingCatalog
             "InClover" => gm.sceneName?.StartsWith("Clover_", StringComparison.Ordinal) == true,
             _ when key.StartsWith("Visited:", StringComparison.Ordinal) => pd.scenesVisited.Contains(key.Substring(8)),
             _ => pd.GetBool(key)
-        });
+        }, region);
     }
 
     // Junk has no inventory sprite. Read the same first atlas frame the lure animates.
