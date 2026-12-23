@@ -152,7 +152,6 @@ internal sealed class CollectibleMapOverlay : IDisposable
             ["Hang_03_top"] = "Hang_03",
             ["Hang_06_bank"] = "Hang_06",
             ["Hang_09"] = "Hang_08",
-            ["Hang_17b"] = "Hang_08",
             ["Hang_12"] = "Hang_04",
             ["Library_16"] = "Library_04",
             ["Peak_04c"] = "Bellway_Peak",
@@ -823,7 +822,6 @@ internal sealed class CollectibleMapOverlay : IDisposable
             return (sceneName, itemName) switch
             {
                 ("Library_03", "Pale_Oil") => IsFragmentDrawn("Library_03_left"),
-                ("Library_02", "Rosary_Set_Large") => IsFragmentDrawn("Library_02_top"),
                 ("Peak_01", "Silk Spool") => IsFragmentDrawn("Peak_01_right_mid"),
                 _ => false,
             };
@@ -1780,9 +1778,28 @@ internal sealed class CollectibleMapOverlay : IDisposable
         }
 
         // Left-click toggles details for any visible pin.
-        if (!FishingMapOverlay.Consumed && MapCursor.Ready && Input.GetMouseButtonDown(0))
+        if (GamepadMapCursor.IsActive && !GamepadMapCursor.WheelOpen)
         {
-            PinVisual hit = FindHoveredPin(cam, Input.mousePosition);
+            for (int i = 0; i < pool.Count; i++)
+            {
+                var p = pool[i];
+                if (p.Active && p.Transform && p.Root && p.Root.activeInHierarchy &&
+                    MapScreenProjection.TryWorldToScreen(cam, p.Transform.position, out var ps))
+                    GamepadMapCursor.OfferSnap(ps);
+            }
+        }
+        var padHit = GamepadMapCursor.IsActive && !GamepadMapCursor.WheelOpen
+            ? FindHoveredPin(cam, GamepadMapCursor.Position) : null;
+        if (padHit != null) GamepadMapCursor.Hovering = true;
+        bool inspect = GamepadMapCursor.InspectPressed;
+        if (inspect || !FishingMapOverlay.Consumed && MapCursor.Ready && Input.GetMouseButtonDown(0))
+        {
+            PinVisual hit = inspect ? padHit : FindHoveredPin(cam, Input.mousePosition);
+            if (inspect && (hit == null || !GamepadMapCursor.ClaimInspect()))
+            {
+                ClosePrereqTooltip();
+                return;
+            }
             if (hit != null)
             {
                 if (string.Equals(selectedPrereqPinKey, hit.PinKey, StringComparison.Ordinal))
@@ -2134,7 +2151,6 @@ internal sealed class CollectibleMapOverlay : IDisposable
             ("Room_CrowCourt_02", "Crawbell") => "鸦庭下层拾取",
             ("Shadow_Weavehome", "Broken SilkShot") => "织巢内拾取",
             ("Hang_06_bank", "Rosary Cannon") => "用简易钥匙开高庭金库",
-            ("Hang_17b", "Reserve Bind") => "旧拾取点，本版未确认",
             ("Peak_06", "Heart Piece") => "第三幕进入明脉，爬到顶端敲碎晶体",
             ("Shellwood_25", "R Weaver Totem") => "沿女巫纹章路线打破壳木林的暗墙",
             ("Slab_12", "R Weaver Totem") => "沿牢狱底层向右打破两道珊瑚墙",
@@ -2213,7 +2229,6 @@ internal sealed class CollectibleMapOverlay : IDisposable
             ("Dust_01", "Rosary_Set_Frayed") => "在底层可破坏墙壁的左侧拾取",
             ("Greymoor_15b", "Rosary_Set_Frayed") => "打破高处的鸦巢",
             ("Hang_16", "Rosary_Set_Frayed") => "到下层左端的洗衣篮里找",
-            ("Library_02", "Rosary_Set_Large") => "回到书库连战场地，在中央上方拾取",
             ("Song_07", "Rosary_Set_Medium") => "从上层通道向左绕到尽头，再落进小室",
             ("Under_07c", "Rosary_Set_Frayed") => "沿右侧竖井向上，在顶端小平台拾取",
             ("Arborium_11", "Shard Pouch") => "从腐殖渠一侧的入口打破墙，向下找右壁平台",
@@ -2322,7 +2337,6 @@ internal sealed class CollectibleMapOverlay : IDisposable
             || string.Equals(sc, "Slab_17", StringComparison.OrdinalIgnoreCase)
             || string.Equals(sc, "Hang_04", StringComparison.OrdinalIgnoreCase)
             || string.Equals(sc, "Hang_09", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(sc, "Hang_17b", StringComparison.OrdinalIgnoreCase)
             || string.Equals(sc, "Library_05", StringComparison.OrdinalIgnoreCase)
             || string.Equals(sc, "Library_08", StringComparison.OrdinalIgnoreCase)
             || string.Equals(sc, "Shadow_09", StringComparison.OrdinalIgnoreCase)

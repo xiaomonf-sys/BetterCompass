@@ -121,8 +121,40 @@ internal sealed class CollectibleMenuView : IDisposable
         this.settings = settings;
     }
 
+    private int padIndex = -1;
+    private Image padHighlight;
+    private Color originalColor;
+
+    internal void Navigate(int move, bool activate)
+    {
+        // Traverse the two switches, then each column top to bottom.
+        padIndex = Mathf.Clamp(padIndex < 0 ? 0 : padIndex + move, 0, spawnedRows.Count + 1);
+        Highlight();
+        if (!activate) return;
+        var button = padIndex == 0 ? masterButton : padIndex == 1 ? showAllButton :
+            spawnedRows[padIndex - 2].GetComponentInChildren<Button>();
+        if (button.interactable) button.onClick.Invoke();
+    }
+
+    private void Highlight()
+    {
+        if (padHighlight) padHighlight.color = originalColor;
+        if (padIndex < 0) return;
+        if (padIndex < 2)
+            padHighlight = (padIndex == 0 ? masterButton : showAllButton).GetComponent<Image>();
+        else
+        {
+            var row = (RectTransform)spawnedRows[padIndex - 2].transform;
+            padHighlight = row.GetComponent<Image>();
+            CompassMenuView.Reveal((row.parent == shownContent ? shownScroll : hiddenScroll).Rect, row);
+        }
+        originalColor = padHighlight.color;
+        padHighlight.color = UiKit.Accent;
+    }
+
     internal void Open(GameMap map, CollectibleMapOverlay overlay)
     {
+        padIndex = -1;
         activeMap = map;
         activeOverlay = overlay;
         EnsureBuilt();
@@ -182,8 +214,10 @@ internal sealed class CollectibleMenuView : IDisposable
         lastMaster = settings.ShowCollectibles.Value;
         lastShowAll = settings.ShowAllCollectibles.Value;
         showAllButton.interactable = lastMaster;
+        if (padIndex is 0 or 1) padHighlight = null;
         UpdateSwitch(masterButton, "收集品显示", lastMaster);
         UpdateSwitch(showAllButton, "显示所有收集品", lastShowAll);
+        if (padIndex is 0 or 1) Highlight();
     }
 
     private static void UpdateSwitch(Button button, string label, bool enabled)
@@ -431,6 +465,12 @@ internal sealed class CollectibleMenuView : IDisposable
         LayoutRebuilder.ForceRebuildLayoutImmediate(hiddenContent);
         shownScroll?.Clamp();
         hiddenScroll?.Clamp();
+        spawnedRows.Sort((a, b) =>
+        {
+            if (a.transform.parent != b.transform.parent) return a.transform.parent == shownContent ? -1 : 1;
+            return a.transform.GetSiblingIndex().CompareTo(b.transform.GetSiblingIndex());
+        });
+        Highlight();
     }
 
     private void CreateItemRow(RectTransform parent, CategoryMeta meta, bool isShown)
@@ -529,8 +569,9 @@ internal sealed class CollectibleMenuView : IDisposable
     {
         for (int i = 0; i < spawnedRows.Count; i++)
         {
-            if (spawnedRows[i])
-                UnityEngine.Object.Destroy(spawnedRows[i]);
+            if (!spawnedRows[i]) continue;
+            spawnedRows[i].SetActive(false);
+            UnityEngine.Object.Destroy(spawnedRows[i]);
         }
         spawnedRows.Clear();
     }

@@ -10,7 +10,7 @@ using UnityEngine.SceneManagement;
 
 namespace BetterCompass;
 
-[BepInPlugin(Id, "BetterCompass", "1.1.0")]
+[BepInPlugin(Id, "BetterCompass", "1.1.1")]
 [BepInDependency(Characters.KisId, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(Characters.ModMenuId, BepInDependency.DependencyFlags.SoftDependency)]
 [DefaultExecutionOrder(10000)]
@@ -136,7 +136,7 @@ public sealed class BetterCompassPlugin : BaseUnityPlugin
         if (characters == null)
             return;
         MapCursor.BeginFrame();
-        try { UpdateMaps(); }
+        try { UpdateMaps(); GamepadMapCursor.Draw(); }
         finally { MapCursor.EndFrame(); }
     }
 
@@ -145,6 +145,7 @@ public sealed class BetterCompassPlugin : BaseUnityPlugin
         if (focused || plugin != this) return;
         // Never force a lock while switching windows. InputHandler resumes control.
         MapCursor.LoseFocus();
+        GamepadMapCursor.Hide();
         minimapInput.Cancel();
     }
 
@@ -152,6 +153,7 @@ public sealed class BetterCompassPlugin : BaseUnityPlugin
     {
         if (plugin != this) return;
         menu?.Dispose();
+        GamepadMapCursor.Hide();
         MapCursor.BeginFrame();
         MapCursor.EndFrame();
     }
@@ -179,6 +181,8 @@ public sealed class BetterCompassPlugin : BaseUnityPlugin
         }
         bool preview = menu?.IsOpen == true;
         collectibleMenu?.Update(gm ? gm.gameMap : null, collectibles, !preview);
+        GamepadMapCursor.Update(gm, preview || collectibleMenu?.IsOpen == true || quickMap && gm && quickMap == gm.gameMap,
+            settings.DragModifier.Value);
         try
         {
             FishingMapOverlay.Update(gm, mapData, FishingTrackingState.TrackedFishAsset == null ? null :
@@ -225,21 +229,6 @@ public sealed class BetterCompassPlugin : BaseUnityPlugin
             }
         }
 
-        if (collectibles != null)
-        {
-            try
-            {
-                if (collectibles.Update(gm, map, settings, inventory, quick))
-                    repaint = true;
-            }
-            catch (Exception e)
-            {
-                collectibles.Dispose();
-                collectibles = null;
-                Logger.LogError($"Collectible map overlay disabled for this session: {e}");
-            }
-        }
-
         if (vendorPins != null)
         {
             try
@@ -252,6 +241,21 @@ public sealed class BetterCompassPlugin : BaseUnityPlugin
                 vendorPins.Dispose();
                 vendorPins = null;
                 Logger.LogError($"Vendor pin interaction disabled for this session: {e}");
+            }
+        }
+
+        if (collectibles != null)
+        {
+            try
+            {
+                if (collectibles.Update(gm, map, settings, inventory, quick))
+                    repaint = true;
+            }
+            catch (Exception e)
+            {
+                collectibles.Dispose();
+                collectibles = null;
+                Logger.LogError($"Collectible map overlay disabled for this session: {e}");
             }
         }
 
@@ -496,6 +500,9 @@ public sealed class BetterCompassPlugin : BaseUnityPlugin
         harmony.Patch(AccessTools.Method(typeof(InputHandler), "SetCursorEnabled"), transpiler: cursor);
         harmony.Patch(AccessTools.Method(typeof(HutongGames.PlayMaker.Actions.SetMouseCursor), "UpdateCursorState"), transpiler: cursor);
         harmony.Patch(AccessTools.Method(typeof(PlayMakerGUI), "OnGUI"), transpiler: cursor);
+        var sticks = AccessTools.Method(typeof(InputHandler), "GetSticksInput", new[] { typeof(bool).MakeByRefType() });
+        if (sticks != null)
+            harmony.Patch(sticks, postfix: new HarmonyMethod(typeof(BetterCompassPlugin), nameof(FilterMapSticks)));
         Patch(nameof(GameMap.SetupMap), nameof(AfterSetup));
         Patch(nameof(GameMap.UpdateGameMap), nameof(Invalidate));
         Patch(nameof(GameMap.ResetMapped), nameof(Invalidate));
@@ -528,6 +535,20 @@ public sealed class BetterCompassPlugin : BaseUnityPlugin
         void Patch(string original, string postfix) =>
             harmony.Patch(AccessTools.Method(typeof(GameMap), original),
                 postfix: new HarmonyMethod(typeof(BetterCompassPlugin), postfix));
+    }
+
+    private static void FilterMapSticks(InputHandler __instance, ref Vector2 __result, ref bool isRightStick)
+    {
+        if (GamepadMapCursor.WheelOpen)
+        {
+            __result = Vector2.zero;
+            isRightStick = false;
+        }
+        else if (GamepadMapCursor.IsActive)
+        {
+            __result = __instance && __instance.inputActions != null ? __instance.inputActions.MoveVector.Value : Vector2.zero;
+            isRightStick = false;
+        }
     }
 
     private static void AfterSetup(GameMap __instance)
@@ -667,6 +688,7 @@ public sealed class BetterCompassPlugin : BaseUnityPlugin
         minimapInput.Cancel();
         SceneManager.activeSceneChanged -= OnQuestSceneChanged;
         QuestJournalUiController.Reset();
+        GamepadMapCursor.Dispose();
         FishingMapOverlay.Dispose();
         QuestMapOverlay.Dispose();
         harmony?.UnpatchSelf();

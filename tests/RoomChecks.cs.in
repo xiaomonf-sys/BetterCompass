@@ -163,7 +163,7 @@ class Tests{
      Check(room.Zone.ToString()==row[1],"map zone "+scene);
      if(row[2]!="")room.Group=new Node{Name=row[2]};
    }
-   Check(entries.Count()==239 && pins.Length==29,"inventory");
+   Check(entries.Count()==237 && pins.Length==29,"inventory");
    static bool Clean(string text) => !text.Any(c=>char.IsAsciiLetter(c) || c=='(' || c==')') && !text.Contains("上不去");
    foreach(var entry in entries)
      Check(ItemBubbleTitle(entry)==$"{DescribeItemTitle(entry)}（{areas[entry.SceneName][3]}）","area "+entry.SceneName);
@@ -183,9 +183,9 @@ class Tests{
      Check(FleaHint(flag).Length>0 && Clean(FleaHint(flag)),"hint "+flag);
    }
    Check(FleaHint("SavedFlea_Greymoor_06").Contains("左塔顶") && FleaHint("CaravanLechSaved").Contains("右墙"),"distinct Greymoor routes");
-   Console.WriteLine("PASS 239 quick-map titles and 29 flea owners, areas and Chinese hints");
+   Console.WriteLine("PASS 237 quick-map titles and 29 flea owners, areas and Chinese hints");
 
-   if(n!=1738) throw new Exception("Unexpected title and region inventory");
+   if(n!=1734) throw new Exception("Unexpected title and region inventory");
    Console.WriteLine($"PASS {n} title and region checks");
    n=0;
    var blueLure = entries.Single(e=>e.ItemName=="Mansion Locket");
@@ -386,7 +386,7 @@ class Tests{
      node.Unlocked=true;save=new();
    }
    string ownFragment(string room)=>room switch {
-     "Library_03"=>"Library_03_left","Library_02"=>"Library_02_top","Peak_01"=>"Peak_01_right_mid",_=>null
+     "Library_03"=>"Library_03_left","Peak_01"=>"Peak_01_right_mid",_=>null
    };
    var slab=roomsByName.Where(p=>p.Key.StartsWith("Slab_")).ToArray();
    foreach(var (name,node) in slab){node.Unlocked=false; save.scenesVisited.Add(name);}
@@ -431,7 +431,7 @@ class Tests{
    }
    save.scenesVisited.Add("Under_05");Check(!Flea("SavedFlea_Under_23"),"flea split");
    save.scenesVisited.Add("Greymoor_03");Check(!Pin(entries.First(e=>e.SceneName=="Ant_08")),"no transitive reveal");
-   save.scenesVisited.Add("Hang_08"); Check(Pin(entries.First(e=>e.SceneName=="Hang_17b")),"reserve"); Check(!Pin(entries.First(e=>e.SceneName=="Hang_12")),"not neighbour");
+   save.scenesVisited.Add("Hang_08"); Check(Pin(entries.First(e=>e.SceneName=="Hang_09")),"hang neighbor"); Check(!Pin(entries.First(e=>e.SceneName=="Hang_12")),"not neighbour");
 
    foreach(var (parent,child) in new[]{("Song_20","Library_03"),("Dock_03","Dock_03b"),("Slab_23","Slab_Cell_Quiet"),("Shadow_08","Shadow_27")}){
      save=new();save.scenesVisited.Add(parent);
@@ -449,7 +449,7 @@ class Tests{
    quest.IsAccepted=true;Check(!IsQuestSatisfied(oil)&&IsQuestSatisfied(nectar),"turn-in");
    quest.IsCompleted=true;Check(IsQuestSatisfied(oil)&&!IsQuestSatisfied(nectar),"reward");
    Console.WriteLine($"PASS {n} checks: {entries.Length} catalog entries, {pins.Length} native pins, direct branches, locked and split sections, quest reward");
-   if(n!=1672) throw new Exception("Unexpected baseline count");
+   if(n!=1651) throw new Exception("Unexpected baseline count");
    n=0;
    save=new();quest=new();
    foreach(var node in roomsByName.Values) node.Unlocked=false;

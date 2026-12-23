@@ -107,7 +107,8 @@ internal sealed class CustomMapMarkerController : IDisposable
     private int activeSlot = -1;
     private bool storeLoaded;
 
-    private bool wheelOpen;
+    private bool wheelOpen, padWheel;
+    private MarkerInstance pressedMarker;
     private bool wheelHandledThisPress;
     private Vector2 wheelCenterScreen;
     private Vector2 pendingMarkerLocalPos;
@@ -185,13 +186,64 @@ internal sealed class CustomMapMarkerController : IDisposable
         }
 
         bool altHeld = MapCursor.ModifierHeld(extraModifier);
-        MapCursor.Set(CursorUser.Markers, altHeld || wheelOpen);
+        if (padWheel && !GamepadMapCursor.WheelOpen) CloseWheel();
+        MapCursor.Set(CursorUser.Markers, altHeld || wheelOpen && !padWheel);
 
         var cam = ManagerCamera(manager);
         if (!cam || !cam.isActiveAndEnabled)
             cam = GameCameras.SilentInstance?.hudCamera;
 
+        if (!cam)
+        {
+            GamepadMapCursor.CancelMarker();
+            if (padWheel) CloseWheel();
+        }
         bool pointerReady = MapCursor.Ready && cam != null;
+
+        if (GamepadMapCursor.IsActive && cam && (!wheelOpen || padWheel))
+        {
+            var point = GamepadMapCursor.Position;
+            if (!padWheel && markersBySlot.TryGetValue(slot, out var snapList))
+            {
+                for (int i = 0; i < snapList.Count; i++)
+                {
+                    var m = snapList[i];
+                    if (m.Root && m.Root.activeInHierarchy &&
+                        MapScreenProjection.TryWorldToScreen(cam, m.Root.transform.position, out var ms))
+                        GamepadMapCursor.OfferSnap(ms);
+                }
+            }
+            var hit = FindHoveredMarker(slot, cam, point);
+            var pad = GamepadMapCursor.Marker(hit != null, definitions.Length);
+            if (pad.MarkerPressed) pressedMarker = hit;
+            if (pad.Delete && pressedMarker?.Root && markersBySlot[slot].Contains(pressedMarker))
+            {
+                RemoveMarker(slot, pressedMarker);
+                hit = null;
+                changed = true;
+            }
+            if (pad.WheelOpen && !padWheel && TryScreenToMarkerLocal(cam, point, out pendingMarkerLocalPos))
+            {
+                wheelOpen = padWheel = true;
+                SyncWheelSprites();
+                wheelView.Show(point, PixelScale(), centered: true);
+            }
+            wheelActive = padWheel;
+            if (padWheel && !pad.WheelOpen)
+            {
+                CloseWheel();
+                if (pad.Placement >= 0)
+                {
+                    AddMarker(slot, pad.Placement, pendingMarkerLocalPos);
+                    changed = true;
+                }
+            }
+            if (padWheel)
+                wheelView.UpdateSelection(pad.Sector, pad.Sector < 0 ? "取消" : definitions[pad.Sector].DisplayName,
+                    Time.unscaledDeltaTime);
+            UpdateHoverScales(slot, padWheel ? null : hit, Time.unscaledDeltaTime);
+            return changed;
+        }
 
         // Middle mouse button opens/controls the radial wheel when cursor is summoned.
         if (!wheelOpen)
@@ -288,6 +340,8 @@ internal sealed class CustomMapMarkerController : IDisposable
 
     internal void ResetHoverAndCursor()
     {
+        if (GamepadMapCursor.MarkerInProgress) GamepadMapCursor.CancelMarker();
+        if (padWheel) CloseWheel();
         MapCursor.Set(CursorUser.Markers, false);
         ResetHoverScales(immediate: true, dt: 0f);
     }
@@ -296,7 +350,7 @@ internal sealed class CustomMapMarkerController : IDisposable
     {
         if (!wheelOpen)
             return;
-        wheelOpen = false;
+        padWheel = wheelOpen = false;
         selectedSector = -1;
         wheelView.Hide();
     }
@@ -983,13 +1037,13 @@ internal sealed class CustomMapMarkerController : IDisposable
             icons[index].rectTransform.sizeDelta = Vector2.one * WheelIconSizeAt1080p;
         }
 
-        internal void Show(Vector2 screenPos, float scale)
+        internal void Show(Vector2 screenPos, float scale, bool centered = false)
         {
             currentScale = scale;
             float margin = (WheelOuterRadiusAt1080p + 28f) * scale;
             float x = Mathf.Clamp(screenPos.x, margin, Mathf.Max(margin, Screen.width - margin));
             float y = Mathf.Clamp(screenPos.y, margin + 24f * scale, Mathf.Max(margin + 24f * scale, Screen.height - margin));
-            root.anchoredPosition = new Vector2(x, y);
+            root.anchoredPosition = centered ? screenPos : new Vector2(x, y);
             root.localScale = new Vector3(scale, scale, 1f);
 
             labelBg.anchoredPosition = new Vector2(0f, -(WheelOuterRadiusAt1080p + 22f));

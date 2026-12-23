@@ -17,6 +17,7 @@ void Check(bool truth, string name)
 }
 static bool Near(Vector2 a, Vector2 b) => (a - b).sqrMagnitude < 0.0001f;
 
+GamepadChecks.Run(Check);
 var cursorState = new MapCursorState();
 bool cursorVisible = false;
 var cursorMode = CursorLockMode.Locked;

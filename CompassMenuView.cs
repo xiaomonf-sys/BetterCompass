@@ -33,7 +33,7 @@ internal sealed class CompassMenuView : IDisposable
     private Rect windowRect;
     private ConfigEntryBase capture;
     private int captureFrame;
-    private static readonly KeyCode[] Keys = Enum.GetValues(typeof(KeyCode)).Cast<KeyCode>()
+    internal static readonly KeyCode[] Keys = Enum.GetValues(typeof(KeyCode)).Cast<KeyCode>()
         .Where(k => (k > KeyCode.None && k < KeyCode.Mouse0) || k is >= KeyCode.F16 and <= KeyCode.F24)
         .Distinct().ToArray();
 
@@ -214,8 +214,52 @@ internal sealed class CompassMenuView : IDisposable
     }
 
 
+    private SettingRow selected;
+    private Image highlight;
+
+    internal void Navigate(int move, int adjust, bool submit, bool first)
+    {
+        var rows = groups.SelectMany(g => g.rows).Where(r => r.Rect.gameObject.activeSelf).ToList();
+        if (rows.Count == 0) return;
+        int index = rows.IndexOf(selected);
+        selected = rows[Mathf.Clamp(index < 0 ? 0 : index + move, 0, rows.Count - 1)];
+        var item = selected.Item;
+        if (item.Click != null)
+        {
+            if (submit) item.Click();
+        }
+        else if (item.Entry is ConfigEntry<bool> toggle && (submit || adjust != 0 && first))
+            edits.Set(toggle, !toggle.Value);
+        else if (item.Entry is ConfigEntry<int> range && adjust != 0)
+        {
+            var limits = (AcceptableValueRange<int>)range.Description.AcceptableValues;
+            edits.Set(range, Mathf.Clamp(range.Value + adjust, limits.MinValue, limits.MaxValue), burst: true);
+        }
+        else if (item.Entry is ConfigEntry<KeyCode> && submit) RequestCapture(item);
+        RefreshSettings();
+        if (highlight) highlight.color = Row;
+        highlight = selected.Rect.GetComponentInChildren<Image>();
+        highlight.color = Rgb(0x574332);
+        Reveal(detailScroll, selected.Rect);
+    }
+
+    internal static void Reveal(ScrollRect scroll, RectTransform row)
+    {
+        if (scroll is MenuScroll menu) menu.CancelWheel();
+        scroll.StopMovement();
+        Canvas.ForceUpdateCanvases();
+        var viewport = scroll.viewport;
+        var bounds = RectTransformUtility.CalculateRelativeRectTransformBounds(viewport, row);
+        var pos = scroll.content.anchoredPosition;
+        pos.y += Mathf.Max(0, viewport.rect.yMin - bounds.min.y) - Mathf.Max(0, bounds.max.y - viewport.rect.yMax);
+        pos.y = Mathf.Clamp(pos.y, 0, Mathf.Max(0, scroll.content.rect.height - viewport.rect.height));
+        scroll.content.anchoredPosition = pos;
+    }
+
     private void FilterSettings()
     {
+        if (highlight) highlight.color = Row;
+        selected = null;
         clearConfigSearch.gameObject.SetActive(configSearch.text.Length > 0);
         RefreshSettings();
         detailScroll.Top();

@@ -222,10 +222,11 @@ internal static class FishingMapOverlay
             else if (!CenterPreview(map,mgr,cam,s.Zone,s.Center,scope)) { Hide(); return; }
         }
         EnsureCanvas();
-        bool requested = MapCursor.ModifierHeld(extraModifier) || popup != null;
+        bool pad = GamepadMapCursor.IsActive;
+        bool requested = !pad && (MapCursor.ModifierHeld(extraModifier) || popup != null);
         MapCursor.Set(CursorUser.Fishing, requested);
         // Other controllers release later in LateUpdate. Their previous frame is not an external pointer.
-        bool pointer = MapCursor.CanInteract(requested);
+        bool pointer = pad || MapCursor.CanInteract(requested);
         bool detail = Zoomed(mgr);
         WidePieces.Clear();
         var wide = detail ? null : Wide(mgr);
@@ -233,7 +234,7 @@ internal static class FishingMapOverlay
         MapScreenProjection.TryGetDisplayRect(cam,out var rect);
         viewport.anchoredPosition = rect.min;
         viewport.sizeDelta = rect.size;
-        var mouse = (Vector2)Input.mousePosition;
+        var mouse = pad ? GamepadMapCursor.Position : (Vector2)Input.mousePosition;
         var scale = Mathf.Clamp(rect.height/900,.65f,2.5f);
         int count = 0;
         Segment hover = null;
@@ -282,14 +283,19 @@ internal static class FishingMapOverlay
         if (popup != null && !keepPopup)
         {
             ClosePopup();
-            pointer = MapCursor.CanInteract(MapCursor.ModifierHeld(extraModifier));
+            pointer = pad || MapCursor.CanInteract(MapCursor.ModifierHeld(extraModifier));
             if (!pointer) hover = null;
         }
         boundsScope = scope;
         ScrollBounds = bounds;
         Trim(Large,count);
-        Interact(gm,hover,mouse,pointer && Input.GetMouseButtonDown(0),rect,scale);
-        if (hover != null && MapCursor.CanInteract(popup != null || MapCursor.ModifierHeld(extraModifier)))
+        if (pad && count > 0) GamepadMapCursor.WaterVisible = true;
+        if (pad && !GamepadMapCursor.WheelOpen && hover != null)
+            GamepadMapCursor.OfferSnap(hover.Screen.center);
+        bool inspect = hover != null && GamepadMapCursor.ClaimInspect();
+        if (GamepadMapCursor.InspectPressed && !inspect) ClosePopup();
+        Interact(gm,hover,mouse,inspect || pointer && Input.GetMouseButtonDown(0),rect,scale);
+        if (hover != null && (pad || MapCursor.CanInteract(popup != null || MapCursor.ModifierHeld(extraModifier))))
             hover.Image.texture = Border(hover.Screen.size,true);
     }
 
@@ -301,7 +307,8 @@ internal static class FishingMapOverlay
             bool cancel = Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1) ||
                 ia != null && Platform.Current.GetMenuAction(ia) == Platform.MenuActions.Cancel;
             if (cancel) { ClosePopup(); Consumed = true; return; }
-            if (MapCursor.Ready && popup.Update(mouse,click,out var jump))
+            if ((GamepadMapCursor.IsActive || MapCursor.Ready) && !GamepadMapCursor.InspectPressed &&
+                popup.Update(mouse,click,out var jump))
             {
                 Consumed = true;
                 if (jump != null)

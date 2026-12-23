@@ -5,7 +5,7 @@
     <TargetFramework>net9.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../MapCursorState.cs" />
+    <Compile Include="../../MapCursorState.cs;../../GamepadMapCursorState.cs" />
     <Compile Include="../../MenuShortcut.cs" />
     <Compile Include="../../MapScope.cs;../../FishingJournal.cs;../../FishingCatalog.cs;../../FishingData.cs;../../FishingOverlayArt.cs" />
     <Compile Include="../../QuestTrackingCatalog.cs;../../QuestMarkerArt.cs;../../QuestJournalAction.cs" />

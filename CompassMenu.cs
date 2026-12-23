@@ -26,12 +26,50 @@ internal sealed class CompassMenu : IDisposable
     private PauseMenuButton options;
     private Button entry;
     private Text keyLabel;
-    private KeyCode? displayedKey;
+    private string displayedCap;
     private UiKit kit;
     private RectTransform canvasRoot, entryFrame;
     private readonly System.Collections.Generic.List<BaseInputModule> suspended = new();
     private CompassPointerModule pointer;
-    private bool requested;
+    private bool requested, submitHeld, cancelHeld, r3Held, lastGamepad;
+    private int repeatDirection;
+    private float nextRepeat;
+
+    // The game's PlayerActionSet is leased while the menu is visible. Read its
+    // device bindings directly, including swapped submit/cancel layouts.
+    private static bool Held(InControl.InputDevice device, InControl.PlayerAction action, bool fallback)
+    {
+        if (device == null || action == null) return fallback;
+        bool bound = false;
+        foreach (var binding in action.Bindings)
+        {
+            if (binding is not InControl.DeviceBindingSource source) continue;
+            bound = true;
+            if (source.GetState(device)) return true;
+        }
+        return !bound && fallback;
+    }
+
+    private void Navigate(InControl.InputDevice device, bool submit)
+    {
+        float x = device?.DPad?.X ?? 0, y = device?.DPad?.Y ?? 0;
+        if (x == 0 && y == 0)
+        {
+            x = device?.LeftStick?.X ?? 0;
+            y = device?.LeftStick?.Y ?? 0;
+        }
+        int direction = Mathf.Max(Mathf.Abs(x), Mathf.Abs(y)) < .55f ? 0 :
+            Mathf.Abs(y) >= Mathf.Abs(x) ? (y > 0 ? -1 : 1) : (x > 0 ? 2 : -2);
+        bool first = direction != repeatDirection;
+        repeatDirection = direction;
+        if (!submit && (direction == 0 || !first && Time.unscaledTime < nextRepeat)) return;
+        nextRepeat = Time.unscaledTime + (first ? .36f : .105f);
+        events.SetSelectedGameObject(null);
+        int move = !submit && Mathf.Abs(direction) == 1 ? direction : 0;
+        int adjust = submit ? 0 : direction / 2;
+        if (child.IsOpen) child.Navigate(move, adjust != 0 || submit);
+        else view.Navigate(move, adjust, submit, first);
+    }
     internal bool Preview => IsOpen && view.Preview && !child.IsOpen;
     private Selectable next;
     private CompassMenuView view;
@@ -59,8 +97,17 @@ internal sealed class CompassMenu : IDisposable
         focused && !transition && (key || click);
 
     // Consume both sources once, after the native EventSystem has processed clicks.
+    private static bool IsGamepad(GameManager gm) =>
+        gm && gm.inputHandler && gm.inputHandler.lastActiveController == InControl.BindingSourceType.DeviceBindingSource;
+
     internal void Tick(GameManager gm)
     {
+        var device = InControl.InputManager.ActiveDevice;
+        bool r3Down = device != null && device != InControl.InputDevice.Null && device.RightStickButton?.IsPressed == true;
+        bool r3Pressed = r3Down && !r3Held;
+        r3Held = r3Down;
+        lastGamepad = IsGamepad(gm);
+        bool entryVisible = entryFrame && entryFrame.gameObject.activeSelf;
         bool key = shortcut, click = requested;
         shortcut = requested = false;
         bool transition = gm && gm.IsInSceneTransition;
@@ -69,18 +116,28 @@ internal sealed class CompassMenu : IDisposable
             Detach();
             return;
         }
+        if (!IsOpen && !ShouldOpen(Application.isFocused, transition, key, click || (entryVisible && r3Pressed)))
+        {
+            UpdateEntry(gm);
+            return;
+        }
+        var actions = gm && gm.inputHandler ? gm.inputHandler.inputActions : null;
+        bool submit = Held(device, actions?.MenuSubmit, device?.Action1?.IsPressed == true);
+        bool cancel = Held(device, actions?.MenuCancel, device?.Action2?.IsPressed == true);
+        bool confirm = submit && !submitHeld, back = cancel && !cancelHeld;
+        submitHeld = submit;
+        cancelHeld = cancel;
         if (!IsOpen)
         {
-            if (ShouldOpen(Application.isFocused, transition, key, click))
-                Open(gm);
-            else
-                UpdateEntry(gm);
+            repeatDirection = 0;
+            Open(gm);
+            if (IsOpen && submit) view.Navigate(0, 0, false, true);
         }
         else if (closing)
         {
-            if (!Input.GetKey(KeyCode.Escape)) Close(true);
+            if (!Input.GetKey(KeyCode.Escape) && !cancel) Close(true);
         }
-        else if (Application.isFocused && Input.GetKeyDown(KeyCode.Escape))
+        else if (Application.isFocused && (back || Input.GetKeyDown(KeyCode.Escape)))
         {
             switch (Back(view.Listening, child.IsOpen))
             {
@@ -88,12 +145,14 @@ internal sealed class CompassMenu : IDisposable
                 case BackAction.CloseCollectibles: child.Close(); break;
                 default:
                     if (view.HasPrompt) view.DismissPrompt();
-                    else closing = true; // Lease input until Escape is released.
+                    else closing = true; // Lease input until Back is released.
                     break;
             }
         }
-        else if (Application.isFocused && !view.Listening && key)
+        else if (Application.isFocused && !view.Listening && (key || r3Pressed))
             Close(true);
+        else if (Application.isFocused && !view.HasPrompt && !Input.GetMouseButton(0))
+            Navigate(device, confirm);
         if (!IsOpen) return;
         if (frozen && Time.timeScale != 0)
         {
@@ -178,21 +237,22 @@ internal sealed class CompassMenu : IDisposable
         UiKit.Place(keycap, 1, .5f, 1, .5f, -76, -16, -13, 16);
         UiKit.Tint(keycap, UiKit.Field);
         keyLabel = kit.Caption(keycap, "", 17, UiKit.Brass, TextAnchor.MiddleCenter);
-        displayedKey = null;
+        displayedCap = null;
         entry = button;
     }
 
     private void UpdateKeycap()
     {
-        var key = settings.MenuKey.Value;
-        if (displayedKey == key) return;
-        displayedKey = key;
+        string text = MenuShortcut.EntryKeycap(settings.MenuKey.Value, lastGamepad);
+        if (displayedCap == text) return;
+        displayedCap = text;
         var cap = (RectTransform)keyLabel.transform.parent;
-        cap.gameObject.SetActive(key != KeyCode.None);
-        keyLabel.text = MenuShortcut.Name(key);
-        float width = Mathf.Max(63, keyLabel.preferredWidth + 18);
-        UiKit.Place(cap, 1, .5f, 1, .5f, -13 - width, -16, -13, 16);
-        UiKit.Place(entryFrame, 0, 0, 0, 0, 36, 64, 328 + width - 63, 132);
+        bool show = text.Length > 0;
+        cap.gameObject.SetActive(show);
+        keyLabel.text = text;
+        float width = show ? Mathf.Max(63, keyLabel.preferredWidth + 18) : 0;
+        if (show) UiKit.Place(cap, 1, .5f, 1, .5f, -13 - width, -16, -13, 16);
+        UiKit.Place(entryFrame, 0, 0, 0, 0, 36, 64, 328 + Mathf.Max(0, width - 63), 132);
     }
 
     private void Link()

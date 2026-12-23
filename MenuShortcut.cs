@@ -11,6 +11,9 @@ internal static class MenuShortcut
     internal static string ReturnHint(KeyCode key) =>
         key == KeyCode.None ? "Esc 返回" : Name(key) + " / Esc 返回";
 
+    internal static string EntryKeycap(KeyCode key, bool gamepad) =>
+        gamepad ? "R3" : Name(key);
+
     internal static string Name(KeyCode key) => key switch
     {
         KeyCode.None => "",

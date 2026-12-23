@@ -122,10 +122,23 @@ internal sealed class VendorPinController : IDisposable
             cam = GameCameras.SilentInstance?.hudCamera;
 
         PinEntry hovered = null;
-        if (!suppressInteraction && altHeld && MapCursor.Ready && cam)
-            hovered = FindHoveredPin(cam, Input.mousePosition);
+        bool pad = GamepadMapCursor.IsActive;
+        if (pad && !GamepadMapCursor.WheelOpen && !suppressInteraction && cam)
+        {
+            for (int i = 0; i < pins.Count; i++)
+            {
+                var p = pins[i];
+                if (p.Pin && p.Pin.gameObject.activeInHierarchy &&
+                    MapScreenProjection.TryWorldToScreen(cam, p.Transform.position, out var ps))
+                    GamepadMapCursor.OfferSnap(ps);
+            }
+        }
+        if (!suppressInteraction && (pad || altHeld && MapCursor.Ready) && cam)
+            hovered = FindHoveredPin(cam, pad ? GamepadMapCursor.Position : (Vector2)Input.mousePosition);
 
-        if (hovered != null && Input.GetMouseButtonDown(0))
+        bool inspect = hovered != null && GamepadMapCursor.ClaimInspect();
+        if (GamepadMapCursor.InspectPressed && !inspect) ClosePreview();
+        if (hovered != null && (inspect || Input.GetMouseButtonDown(0)))
         {
             if (previewPin == hovered)
             {
