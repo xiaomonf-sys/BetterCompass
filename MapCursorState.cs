@@ -3,7 +3,7 @@ using UnityEngine;
 namespace BetterCompass;
 
 [System.Flags]
-internal enum CursorUser { Fishing = 1, Markers = 2, Vendor = 4, Minimap = 8, Configuration = 16 }
+internal enum CursorUser { Fishing = 1, Markers = 2, Vendor = 4, Minimap = 8, Configuration = 16, QuestJournal = 32 }
 
 internal struct MapCursorState
 {

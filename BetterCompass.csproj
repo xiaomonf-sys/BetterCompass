@@ -2,7 +2,9 @@
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <LangVersion>latest</LangVersion>
-    <Version>1.1.1</Version>
+    <Version>1.1.2</Version>
+    <FileVersion>$(Version)</FileVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ManagedDir>$(SilksongDir)\Hollow Knight Silksong_Data\Managed</ManagedDir>
     <BepInExDir>$(SilksongDir)\BepInEx</BepInExDir>
   </PropertyGroup>

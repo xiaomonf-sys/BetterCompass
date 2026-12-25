@@ -65,8 +65,10 @@ public sealed class QuestTrackingInfo
     public readonly IReadOnlyList<FeastRequirement> Details;
     public readonly string Instructions;
     internal bool SeaGuide => Asset == QuestTrackingCatalog.SeaQuest;
-    public bool DetailsOnly => Details.Count != 0 || (SeaGuide && Target == null);
-    internal int BellIndex { get; set; } = -1;
+    internal bool GourmandGuide => Asset == QuestTrackingCatalog.Gourmand;
+    internal IngredientRow[] Ingredients { get; set; } = Array.Empty<IngredientRow>();
+    public bool DetailsOnly => Details.Count != 0 || ((SeaGuide || GourmandGuide) && Target == null);
+    internal int GuideIndex { get; set; } = -1;
     internal QuestTrackingInfo(string title, string asset, QuestResolvedTarget? target,
         string instructions = "", params FeastRequirement[] details)
         => (Title, Asset, Target, Instructions, Details) = (title, asset, target, instructions, Array.AsReadOnly(details));
@@ -80,6 +82,8 @@ internal sealed class QuestProgress
     internal Func<string, int> Number = _ => 0;
     internal readonly Dictionary<string, int> Items = new();
     internal int Count(string key) => Items.TryGetValue(key, out int n) ? n : 0;
+    internal Func<string, int>? InventoryCount;
+    internal bool CrowStarted, CrowReady, ShortSaved, TallSaved, Cursed, Delivering;
     internal bool SailingToRaft, Beckoning, PirateDefeated, RaftRescued, Working, SkullChunk;
     internal Func<string,bool> CrystalTaken = _ => true;
 }
@@ -93,8 +97,63 @@ internal sealed class QuestFamily
     internal string? Active(Func<string, bool> active) => Array.FindLast(Assets, a => active(a));
 }
 
+internal readonly struct IngredientRow
+{
+    internal readonly string Item, Name, Hint;
+    internal readonly bool Delivered, Carrying, Available;
+    internal readonly QuestLocation Location;
+    internal bool Silhouette => !Delivered && !Carrying;
+    internal string Status => Delivered ? "已交付" : Carrying ? "已持有" : "";
+
+    internal IngredientRow(QuestProgress p, string item, string name, string given, bool ready,
+        QuestLocation source, string hint)
+    {
+        Item = item;
+        Name = name;
+        Delivered = p.Flag(given);
+        Carrying = !Delivered && (p.InventoryCount?.Invoke(item) ?? p.Count(item)) > 0;
+        Available = !Delivered && (Carrying || ready);
+        Location = Carrying ? new("Song_09b",109.64f,132.79f,165,146) : source;
+        Hint = Delivered ? "已交给梅尔格温" : Carrying ? "送回圣咏殿餐厅交给梅尔格温" : hint;
+    }
+}
+
 internal static class QuestTrackingCatalog
 {
+    internal const string Gourmand = "Great Gourmand";
+    internal const int IngredientCount = 5;
+
+    private static IngredientRow[] Ingredients(QuestProgress p)
+    {
+        bool paid = p.Flag("HalfwayNectarPaid");
+        bool liberated = p.Flag("spinnerDefeated");
+        bool chef = p.Flag("defeatedRoachkeeperChef");
+        bool saved = p.ShortSaved && p.TallSaved;
+        return new IngredientRow[]
+        {
+            new(p, "Mossberry Stew", "苔莓浓汤", "GourmandGivenStew", true,
+                new("Mosstown_02c",45.71f,5.67f,55,16), "无前置 · 苔栖乡找苔藓德鲁伊领取"),
+            new(p, "Vintage Nectar", "陈年蜜露", "GourmandGivenNectar",
+                paid || (liberated && p.CrowStarted && !p.CrowReady && !p.Cursed),
+                paid ? new("Ant_08",44.85f,24.93f,85,90) : new("Halfway_01",31.29f,6.02f,56,32),
+                paid ? "已付款 · 下中途酒馆地窖击退伏兵" :
+                p.Cursed ? "先解除受诅咒的纹章，再找克雷吉" :
+                !liberated || !p.CrowStarted ? "解放钟心镇，在祈愿墙接《清剿鸦虫》\n找中途酒馆克雷吉推进 · 480念珠" :
+                p.CrowReady ? "先找克雷吉交25张破毛皮，再买蜜露" :
+                "中途酒馆找克雷吉购买 · 480念珠"),
+            new(p, "Coral Ingredient", "硬壳果", "GourmandGivenCoral", p.Learned("飞针冲刺"),
+                new("Coral_41",7.12f,36.44f,153,68), "前置：在圣堡工厂的织巢学会飞针冲刺\n前往卡拉卡沙川，建议带雪灵披风"),
+            new(p, "Pickled Roach Egg", "腌淤秽蛆", "GourmandGivenEgg", chef || p.Learned("雪灵披风"),
+                new("Dust_Chef",41.77f,34.36f,60,74),
+                chef ? "已击败卢戈利 · 回罪途厨房拾取" : "前置：登上雪灵山顶取得雪灵披风\n在罪途厨房敲锣，击败卢戈利"),
+            new(p, "Courier Supplies Gourmand", "送货员的熏肉", "GourmandGivenMeat",
+                saved && !p.Cursed && !p.Delivering, new("Belltown",44.74f,21.34f,109,75),
+                !saved ? "钟心镇祈愿墙依次接取并完成\n《失踪送货员》《寻虫启事》" :
+                p.Cursed ? "先解除受诅咒的纹章，再找送货员" :
+                p.Delivering ? "先结束当前配送，再找送货员" : "钟心镇找蒂普与皮尔领取 · 徒步送达")
+        };
+    }
+
     internal const string SeaQuest = "Bay Crest Pt2";
     internal const string Reef = "Bay_Island_Test";
     // The scene's Chime Sequence hitTargets are A, B, C, D, not left to right.
@@ -108,6 +167,7 @@ internal static class QuestTrackingCatalog
 
     internal static readonly QuestFamily[] Families =
     {
+        new("纺络珍馐", "Great Gourmand"),
         new("大海的力量", "Bay Crest Pt2"),
         new("针匠秘油", "A Pinsmiths Tools"),
         new("失踪送货员", "Save Courier Short"),
@@ -182,17 +242,30 @@ internal static class QuestTrackingCatalog
         new("Cradle_Destroyed_Challenge_01",27.27f,524.307f,45,560)
     };
 
-    internal static QuestTrackingInfo? Resolve(string asset, QuestProgress p, int bellIndex = -1)
+    internal static QuestTrackingInfo? Resolve(string asset, QuestProgress p, int guideIndex = -1)
     {
         if (!ByAsset.TryGetValue(asset, out var family)) return null;
+        if (asset == Gourmand)
+        {
+            var rows = Ingredients(p);
+            if (guideIndex == -1)
+                return new QuestTrackingInfo(family.Title, asset, null,
+                    rows.All(r => r.Delivered) && !p.Flag("GotGourmandReward") ? "圣咏殿餐厅找梅尔格温领取苍白油" : "")
+                    { Ingredients = rows };
+            if ((uint)guideIndex >= rows.Length || !rows[guideIndex].Available) return null;
+            var row = rows[guideIndex];
+            return new QuestTrackingInfo(family.Title, asset,
+                new QuestResolvedTarget(row.Location, row.Carrying ? "梅尔格温" : row.Name, QuestMarkerKind.Point, p.Learned))
+                { GuideIndex = guideIndex };
+        }
         if (asset == SeaQuest)
         {
-            if (bellIndex == -1) return new(family.Title, asset, null);
-            if ((uint)bellIndex >= Bells.Length || p.Island != Reef) return null;
-            var bell = Bells[bellIndex];
+            if (guideIndex == -1) return new(family.Title, asset, null);
+            if ((uint)guideIndex >= Bells.Length || p.Island != Reef) return null;
+            var bell = Bells[guideIndex];
             var point = new QuestLocation(Reef, bell.X, bell.Y, 1024, 150);
             return new QuestTrackingInfo(family.Title, asset,
-                new QuestResolvedTarget(point, bell.Clue, QuestMarkerKind.Point, p.Learned)) { BellIndex = bellIndex };
+                new QuestResolvedTarget(point, bell.Clue, QuestMarkerKind.Point, p.Learned)) { GuideIndex = guideIndex };
         }
         if (asset is "Huntress Quest" or "Huntress Quest Runt")
         {
@@ -506,7 +579,7 @@ internal static class QuestTrackingCatalog
 internal sealed class QuestSelection
 {
     internal QuestFamily? Current { get; private set; }
-    internal int BellIndex { get; private set; } = -1;
+    internal int GuideIndex { get; private set; } = -1;
     private int? gapFrame;
     private object? owner;
     private int slot;
@@ -516,7 +589,7 @@ internal sealed class QuestSelection
         Current = info.Target.Kind == QuestMarkerKind.Native
             ? new QuestFamily(info.Title, info.Asset) { Native = true }
             : QuestTrackingCatalog.ByAsset[info.Asset];
-        BellIndex = info.BellIndex;
+        GuideIndex = info.GuideIndex;
         owner = save;
         slot = profile;
         gapFrame = null;
@@ -528,7 +601,7 @@ internal sealed class QuestSelection
     }
     internal void Stop()
     {
-        BellIndex = -1;
+        GuideIndex = -1;
         owner = null;
         Current = null;
         gapFrame = null;

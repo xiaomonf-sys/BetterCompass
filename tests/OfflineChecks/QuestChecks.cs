@@ -7,6 +7,188 @@ using BetterCompass;
 
 internal static class QuestChecks
 {
+    private static void CheckGourmand(Action<bool,string> check)
+    {
+        const string quest = "Great Gourmand";
+        var flags = new HashSet<string>();
+        var skills = new HashSet<string>();
+        var p = new QuestProgress { Flag = flags.Contains, Learned = skills.Contains };
+        QuestTrackingInfo? Read(int row = -1) => QuestTrackingCatalog.Resolve(quest, p, row);
+        IngredientRow Row(int i) => Read()!.Ingredients[i];
+        var empty = Read()!;
+        check(empty.Title == "纺络珍馐" && empty.DetailsOnly && empty.Ingredients.Length == 5 &&
+            Read(5) == null && Read(-2) == null, "Gourmand details only until a valid row is chosen");
+        var expected = new (string Item, string Flag, QuestLocation Source)[]
+        {
+            ("Mossberry Stew", "GourmandGivenStew", new("Mosstown_02c",45.71f,5.67f,55,16)),
+            ("Vintage Nectar", "GourmandGivenNectar", new("Halfway_01",31.29f,6.02f,56,32)),
+            ("Coral Ingredient", "GourmandGivenCoral", new("Coral_41",7.12f,36.44f,153,68)),
+            ("Pickled Roach Egg", "GourmandGivenEgg", new("Dust_Chef",41.77f,34.36f,60,74)),
+            ("Courier Supplies Gourmand", "GourmandGivenMeat", new("Belltown",44.74f,21.34f,109,75))
+        };
+        var restaurant = new QuestLocation("Song_09b",109.64f,132.79f,165,146);
+        var cellar = new QuestLocation("Ant_08",44.85f,24.93f,85,90);
+        var selected = new QuestSelection();
+        var a = new QuestJournalAction();
+        JournalCommand Step(int hover = -1, bool press = false, bool hold = false, int move = 0,
+            bool back = false, float dt = .05f) => a.StepGourmand(Read()!.Ingredients, selected.GuideIndex,
+                move, hover, press, hold, back, dt);
+        Step(press:true, hold:true);
+        Step();
+        check(a.Details && a.Row == 0 && a.Progress == 0, "Gourmand open and release");
+        for (int i = 0; i < expected.Length; i++)
+        {
+            var (item, given, source) = expected[i];
+            var r = Row(i);
+            float y = QuestJournalAction.RowY(i);
+            check(r.Item == item && r.Silhouette && r.Available == (i == 0) &&
+                (Read(i) != null) == (i == 0), item + " initial gate and mask");
+            check(QuestJournalAction.HitRow(-3.3f,y,true) == i && QuestJournalAction.HitRow(2.4f,y,true) == i &&
+                QuestJournalAction.HitRow(0,y,false) == -1 && y + .82f < -.86f && y - .82f > -9.4f &&
+                r.Hint.Split('\n').Length <= 2 && r.Hint.Split('\n').All(l => l.Length <= 19), item + " row layout");
+            if (i != 0)
+            {
+                check(Step(i,true,true) == JournalCommand.Reject && a.Hint(empty) == "前置不满足" &&
+                    !selected.Start(Read(i),p,1) && selected.Current == null, item + " reject");
+                Step(hold:true,dt:.015f);
+                check(a.ShakeOffset != 0 && a.Progress == 0, item + " shake row, no hold");
+                Step(dt:.25f);
+                check(a.ShakeOffset == 0 && a.Hint(empty) != "", item + " settle before message expires");
+                if (i == 1) Step(dt:1.6f); else Step(move:-1);
+                check(a.Hint(empty) == "", item + " clear rejection");
+            }
+            p.Cursed = p.Delivering = true;
+            p.InventoryCount = key => key == item ? 1 : 0;
+            check(Row(i).Available && Read(i)!.Target!.Location.Equals(restaurant),
+                item + " save inventory overrides curse, concurrent delivery and missing abilities");
+            p.InventoryCount = null;
+            p.Cursed = p.Delivering = false;
+            p.Items[item] = 1;
+            check(!Row(i).Silhouette && Row(i).Carrying && Read(i)!.Target!.Location.Equals(restaurant),
+                item + " last unit carried bypasses gates");
+            flags.Add(given);
+            check(!Row(i).Silhouette && Row(i).Delivered && !Row(i).Available && Read(i) == null &&
+                Step(i,true,true) == JournalCommand.None && a.Hint(empty) == "", item + " delivered wins");
+            Step();
+            p.Items.Clear();
+            check(!Row(i).Silhouette && Read(i) == null, item + " delivered after consumption");
+            flags.Clear();
+        }
+        flags.Add("spinnerDefeated");
+        check(Read(1) == null, "Crow Feathers Pre alone does not unlock nectar");
+        p.CrowStarted = true;
+        flags.Clear();
+        check(Read(1) == null, "Widow gate");
+        flags.Add("spinnerDefeated");
+        p.CrowReady = true;
+        check(Read(1) == null, "hand in ready pelts first");
+        p.CrowReady = false;
+        p.Cursed = true;
+        check(Read(1) == null, "Creige cursed dialogue");
+        flags.Add("HalfwayNectarPaid");
+        p.CrowStarted = false;
+        check(Read(1)!.Target!.Location.Equals(cellar), "paid skips bartender gates");
+        flags.Remove("HalfwayNectarPaid");
+        p.CrowStarted = true;
+        p.ShortSaved = true;
+        p.Cursed = false;
+        check(Read(4) == null, "short alone");
+        p.ShortSaved = false;
+        p.TallSaved = true;
+        check(Read(4) == null, "tall alone");
+        p.ShortSaved = true;
+        p.Cursed = true;
+        check(Read(4) == null, "courier cursed dialogue");
+        p.Cursed = false;
+        p.Delivering = true;
+        check(Read(4) == null, "couriers busy");
+        p.Delivering = false;
+        flags.Add("defeatedRoachkeeperChef");
+        check(Row(3).Available, "chef return pickup");
+        flags.Remove("defeatedRoachkeeperChef");
+        skills.Add("飞针冲刺");
+        check(Row(2).Available && !Row(3).Available, "harpoon alone");
+        skills.Add("雪灵披风");
+        for (int i = 0; i < expected.Length; i++)
+        {
+            var (item,given,source) = expected[i];
+            Step(i,true,true);
+            JournalCommand command = JournalCommand.None;
+            for (int j = 0; j < 16 && command == JournalCommand.None; j++) command = Step(hold:true);
+            check(command == JournalCommand.Start && selected.Start(Read(a.Row),p,1) &&
+                selected.GuideIndex == i && Read(i)!.Target!.Kind == QuestMarkerKind.Point &&
+                Read(i)!.Target!.Location.Equals(source), item + " hold and exact point");
+            Step();
+            selected.Sync(p,1);
+            QuestTrackingInfo? Refresh() => selected.Refresh(42,_ => Read(selected.GuideIndex));
+            p.Scene = source.Scene;
+            if (i == 1)
+            {
+                flags.Add("HalfwayNectarPaid");
+                check(Refresh()!.Target!.Location.Equals(cellar), "tracked nectar changes rooms");
+            }
+            p.Items[item] = 1;
+            check(Refresh()!.Target!.Location.Equals(restaurant), item + " follow to restaurant");
+            p.Items.Clear();
+            if (i == 4) check(Refresh()!.Target!.Location.Equals(source), "spoiled delivery returns to desk");
+            check(Step(i,true,true) == JournalCommand.Stop, item + " tap to cancel");
+            Step();
+            flags.Add(given);
+            check(Refresh() == null && selected.Current == null, item + " stop on hand-in");
+        }
+        check(a.Hint(Read()!).Contains("苍白油"), "claim oil");
+        check(new QuestJournalAction().Hint(Read()!).Contains("圣咏殿餐厅") &&
+            Read()!.Ingredients.All(r => !r.Available), "claim location on summary before opening details");
+        flags.Add("GotGourmandReward");
+        check(a.Hint(Read()!) == "", "oil collected");
+        Step(QuestJournalAction.HitRow(0,QuestJournalAction.ButtonY,true),true,true);
+        check(!a.Details && a.Hint(empty) == "", "mouse return");
+        Step();
+        Step(press:true);
+        Step();
+        flags.Clear();
+        p.CrowStarted = false;
+        Step(move:1);
+        check(a.Row == 1 && Step(press:true,hold:true) == JournalCommand.Reject, "keyboard reject");
+        for (int n = 0; n < 10; n++)
+        {
+            Step(dt:.012f);
+            check(a.ShakeOffset != 0 && Step(press:true,hold:true) == JournalCommand.Reject &&
+                a.ShakeOffset == 0, "repeated rejection starts at origin " + n);
+        }
+        Step(dt:QuestJournalAction.ShakeSeconds);
+        check(a.ShakeOffset == 0 && a.ShowingRejection, "exact shake deadline");
+        Step(back:true);
+        check(!a.Details && a.Progress == 0 && a.Hint(empty) == "", "direction and cancel");
+        Step();
+        Step(press:true);
+        Step();
+        Step(0,true,true);
+        Step(hold:true);
+        Step(1,hold:true);
+        check(a.Progress == 0 && a.Row == 1 && a.Hint(empty) == "", "drag cancels hold without triggering neighbour");
+        a.Reset();
+        check(selected.Start(Read(0),p,1), "track stew before rejection");
+        Step(press:true);
+        Step();
+        check(Step(1,true,true) == JournalCommand.Reject && !selected.Start(Read(1),p,1) &&
+            selected.GuideIndex == 0, "blocked row preserves existing tracking");
+        Step(hover:2);
+        check(a.Row == 2 && !a.ShowingRejection && a.ShakeOffset == 0, "hover on release clears rejection");
+        Step(press:true,hold:true);
+        a.Reset();
+        check(!a.Focused && !a.Details && !a.ShowingRejection && a.ShakeOffset == 0, "journal switch clears rejection");
+        var cursor = new MapCursorState();
+        bool visible = false;
+        var mode = UnityEngine.CursorLockMode.Locked;
+        cursor.Set(CursorUser.QuestJournal, true, ref visible, ref mode);
+        cursor.Finish(ref visible, ref mode);
+        check(visible && mode == UnityEngine.CursorLockMode.None, "journal unlocks pointer");
+        cursor.BeginFrame();
+        cursor.Finish(ref visible, ref mode);
+        check(!visible && mode == UnityEngine.CursorLockMode.Locked, "journal close releases pointer");
+    }
+
     internal static void Run(Assembly ss, Action<bool,string> check)
     {
         // HarmonyX targets Unity Mono. Check the private ABI without installing detours on CoreCLR.
@@ -24,6 +206,10 @@ internal static class QuestChecks
             ("InventoryItemCollectable", "consumeEffect consumeRumble consumeFinalShake", "ConsumeRoutine"),
             ("QuestMapMarker", "quest collectableItem quickMapZone", "IsActive"),
             ("MapMarkerArrow", "initialPos", "SetPosition"),
+            ("QuestItemDescription", "rangeDisplay", ""),
+            ("CollectableItemManager", "masterList", "GetItemByName"),
+            ("IconCounter", "templateItem", ""),
+            ("IconCounterItem", "spriteRenderer", "SetFilled"),
             ("QuestItemManager", "descriptionGroup questItemDescription", ""),
             ("TrackingTrail", "_activeTrails runningFades", "")
         })
@@ -33,6 +219,7 @@ internal static class QuestChecks
                 methods.Split(' ',StringSplitOptions.RemoveEmptyEntries).All(m => type.GetMethod(m,all) != null), name + " private ABI");
         }
 
+        CheckGourmand(check);
         var flags = new HashSet<string>();
         var ints = new Dictionary<string,int>();
         var p = new QuestProgress { Flag = flags.Contains, Number = n => ints.GetValueOrDefault(n) };
@@ -50,8 +237,8 @@ internal static class QuestChecks
             detached.Contains(null,true), "Quest: detached diagram and preview limits are separate from mainland");
         p.Items["Courier Supplies"] = 1;
         var families = QuestTrackingCatalog.Families;
-        check(families.Length == 30 && families.Count(f => Resolve(f.Assets[0])?.Target != null) == 27,
-            "27 direct tracking families, two feast pages and one bell guide");
+        check(families.Length == 31 && families.Count(f => Resolve(f.Assets[0])?.Target != null) == 27,
+            "27 direct tracking families, two feast pages, bell and ingredient guides");
         foreach (string a in QuestTrackingCatalog.ByAsset.Keys)
         {
             var info = Resolve(a)!;
@@ -59,7 +246,7 @@ internal static class QuestChecks
             check(info.DetailsOnly || loc is { } l && l.Width > 0 && l.Height > 0 &&
                 l.X >= 0 && l.X <= l.Width && l.Y >= 0 && l.Y <= l.Height, "asset anchor: " + a);
         }
-        foreach (var a in new[] { "Steel Sentinel", "Steel Sentinel Pt2", "Great Gourmand", "Courier Delivery Bonebottom",
+        foreach (var a in new[] { "Steel Sentinel", "Steel Sentinel Pt2", "Courier Delivery Bonebottom",
             "Courier Delivery Pilgrims Rest", "Courier Delivery Songclave", "Courier Delivery Fleatopia",
             "Courier Delivery Mask Maker", "Courier Delivery Dustpens Slave", "Courier Delivery Fixer" })
         {
@@ -94,7 +281,7 @@ internal static class QuestChecks
         var bellSelection = new QuestSelection();
         var seaAction = new QuestJournalAction();
         JournalCommand Input(bool press = false, bool held = false, int move = 0, bool back = false)
-            => seaAction.StepSea(bellSelection.BellIndex, p.Island == QuestTrackingCatalog.Reef,
+            => seaAction.StepSea(bellSelection.GuideIndex, p.Island == QuestTrackingCatalog.Reef,
                 move, press, held, back, .05f);
         p.Island = "Bay_Island_Tavern";
         check(Resolve(sea)!.DetailsOnly && !bellSelection.Start(Resolve(sea), p, 1), "guide is not a destination");
@@ -123,7 +310,7 @@ internal static class QuestChecks
             for (int frame = 0; frame < 16 && command == JournalCommand.None; frame++) command = Input(false, true);
             check(command == JournalCommand.Start && bellSelection.Start(QuestTrackingCatalog.Resolve(sea,p,seaAction.Row),p,1),
                 "hold starts selected bell " + i);
-            var pin = bellSelection.Refresh(i, _ => QuestTrackingCatalog.Resolve(sea,p,bellSelection.BellIndex))!.Target!;
+            var pin = bellSelection.Refresh(i, _ => QuestTrackingCatalog.Resolve(sea,p,bellSelection.GuideIndex))!.Target!;
             var pos = pin.Location;
             check(pin.Kind == QuestMarkerKind.Point && pin.Candidates.Count == 1 && pos.Scene == p.Island &&
                 (pos.X,pos.Y) == anchors[i] && pos.Width == 1024 && pos.Height == 150, "bell order and projection " + i);
@@ -140,8 +327,8 @@ internal static class QuestChecks
         Input(true,true);
         check(!seaAction.Details && seaAction.Focused, "restore description");
         p.Scene = p.Island = "";
-        bellSelection.Refresh(10, _ => QuestTrackingCatalog.Resolve(sea,p,bellSelection.BellIndex));
-        check(bellSelection.Current == null && bellSelection.BellIndex == -1, "leaving reef clears pin");
+        bellSelection.Refresh(10, _ => QuestTrackingCatalog.Resolve(sea,p,bellSelection.GuideIndex));
+        check(bellSelection.Current == null && bellSelection.GuideIndex == -1, "leaving reef clears pin");
         var selection = new QuestSelection();
         object save = new();
         bool Start(string a) => selection.Start(Resolve(a), save, 1);

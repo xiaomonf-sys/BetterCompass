@@ -15,7 +15,50 @@ internal sealed class QuestJournalAction
     internal int Row { get; private set; }
     internal bool OnBell => Details && Row < QuestTrackingCatalog.Bells.Length;
 
+    internal const float ShakeSeconds = .24f;
+    internal float RejectionTime { get; private set; } = float.PositiveInfinity;
+    internal float ShakeOffset => RejectionTime < ShakeSeconds
+        ? .14f * (1 - RejectionTime / ShakeSeconds) * MathF.Sin(8 * MathF.PI * RejectionTime / ShakeSeconds) : 0;
+    internal static float RowY(int i) => -1.8f - i * 1.68f;
+    internal static int HitRow(float x, float y, bool details)
+    {
+        if (Math.Abs(x) <= 3.9f && Math.Abs(y - ButtonY + .18f) <= .6f)
+            return QuestTrackingCatalog.IngredientCount;
+        if (details && Math.Abs(x) <= 4)
+            for (int i = 0; i < QuestTrackingCatalog.IngredientCount; i++)
+                if (Math.Abs(y - RowY(i)) < .82f) return i;
+        return -1;
+    }
+
+    internal JournalCommand StepGourmand(IngredientRow[] rows, int trackedRow, int move, int hover,
+        bool press, bool held, bool back, float delta)
+    {
+        RejectionTime += delta;
+        if (Details && hover >= 0 && hover <= rows.Length && hover != Row)
+        {
+            Row = hover;
+            holding = false;
+            Progress = 0;
+            RejectionTime = float.PositiveInfinity;
+        }
+        int before = Row;
+        bool delivered = Row < rows.Length && rows[Row].Delivered;
+        var cmd = StepRows(rows.Length, trackedRow, Row < rows.Length && rows[Row].Available, move,
+            press, held, back, delta);
+        if (!Details || before != Row) RejectionTime = float.PositiveInfinity;
+        if (cmd == JournalCommand.Reject)
+        {
+            if (delivered) return JournalCommand.None;
+            RejectionTime = 0;
+        }
+        return cmd;
+    }
+
     internal JournalCommand StepSea(int trackedRow, bool available, int move,
+        bool press, bool held, bool back, float delta)
+        => StepRows(QuestTrackingCatalog.Bells.Length, trackedRow, available, move, press, held, back, delta);
+
+    private JournalCommand StepRows(int count, int trackedRow, bool available, int move,
         bool press, bool held, bool back, float delta)
     {
         if (!Details)
@@ -31,13 +74,13 @@ internal sealed class QuestJournalAction
         if (back || (move != 0 && !waitRelease))
         {
             if (back) Details = false;
-            else Row = Math.Clamp(Row + move, 0, QuestTrackingCatalog.Bells.Length);
+            else Row = Math.Clamp(Row + move, 0, count);
             waitRelease = held;
             Progress = 0;
             holding = false;
             return JournalCommand.None;
         }
-        if (OnBell && !available)
+        if (Row < count && !available)
         {
             bool reject = press && !waitRelease;
             waitRelease = held;
@@ -45,11 +88,12 @@ internal sealed class QuestJournalAction
             Progress = 0;
             return reject ? JournalCommand.Reject : JournalCommand.None;
         }
-        return Step(!OnBell, Row == trackedRow, press, held, false, delta);
+        return Step(Row == count, Row == trackedRow, press, held, false, delta);
     }
 
     internal void Reset()
     {
+        RejectionTime = float.PositiveInfinity;
         Row = 0;
         Focused = Details = waitRelease = holding = false;
         Progress = 0;
@@ -108,8 +152,11 @@ internal sealed class QuestJournalAction
         => details ? $"按（{Key(key)}）返回" : feast ? $"按（{Key(key)}）来查看任务详情"
             : tracked ? $"按（{Key(key)}）来取消追踪此任务" : $"长按（{Key(key)}）来追踪此任务";
 
+    internal bool ShowingRejection => Details && RejectionTime < 1.6f;
+
     internal string Hint(QuestTrackingInfo info)
-        => Focused && !Details && info.Target?.RequiredAbilities.Count > 0
+        => info.GourmandGuide ? ShowingRejection ? "前置不满足" : info.Instructions
+            : Focused && !Details && info.Target?.RequiredAbilities.Count > 0
             ? "需要：" + string.Join("、", info.Target.RequiredAbilities) : "";
 
     internal static float ContentScale(float depth)

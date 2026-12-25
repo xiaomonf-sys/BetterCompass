@@ -37,6 +37,8 @@ internal static class QuestJournalUiController
     private static Vector2 savedMaxPos;
     private static bool preferMenuSubmitKey;
 
+    private static bool gourmandVisible, mouseHold;
+    private static Vector3 lastMouse;
     private static Transform guideCursorTarget;
     private static Transform uiHostParent;
     private static GameObject uiHost;
@@ -57,6 +59,7 @@ internal static class QuestJournalUiController
             if (Action.Focused) Reset();
             return;
         }
+        if (gourmandVisible) MapCursor.Set(CursorUser.QuestJournal, true);
         pages.Fit();
     }
     private static Sprite leftPivotSprite;
@@ -201,6 +204,29 @@ internal static class QuestJournalUiController
         bool press = pressAction == Platform.MenuActions.Submit;
         bool held = heldAction == Platform.MenuActions.Submit;
         bool cancel = pressAction == Platform.MenuActions.Cancel;
+        int hover = -1;
+        if (info.GourmandGuide)
+        {
+            var mouse = Input.mousePosition;
+            bool click = Input.GetMouseButtonDown(0);
+            if (uiHost && uiHost.activeInHierarchy && gourmandVisible && Application.isFocused && (click || mouse != lastMouse))
+            {
+                var camera = GameCameras.SilentInstance?.hudCamera;
+                if (MapScreenProjection.TryScreenToWorldOnPlane(camera, mouse, uiHost.transform, out var world))
+                {
+                    var local = uiHost.transform.InverseTransformPoint(world);
+                    hover = QuestJournalAction.HitRow(local.x, local.y, Action.Details);
+                }
+            }
+            if (mouse != lastMouse && hover != Action.Row) mouseHold = false;
+            lastMouse = mouse;
+            if (click) mouseHold = hover >= 0;
+            mouseHold &= Input.GetMouseButton(0);
+            if (click) press = mouseHold;
+            held |= mouseHold || Input.GetKey(KeyCode.Return) || Input.GetKey(KeyCode.KeypadEnter);
+            press |= Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter);
+            cancel |= Input.GetKeyDown(KeyCode.Escape);
+        }
         bool dirBack = Action.Focused && !Action.Details && (ia.Up.WasPressed || ia.Left.WasPressed);
 
         if (press)
@@ -219,8 +245,10 @@ internal static class QuestJournalUiController
                 return true;
             }
 
-            if (info.SeaGuide)
-                Action.StepSea(QuestTrackingState.TrackedBell, QuestTrackingState.AtReef, 0, true, held, false, 0);
+            if (info.GourmandGuide)
+                Action.StepGourmand(info.Ingredients, QuestTrackingState.TrackedRow(info.Asset), 0, -1, true, held, false, 0);
+            else if (info.SeaGuide)
+                Action.StepSea(QuestTrackingState.TrackedRow(info.Asset), QuestTrackingState.AtReef, 0, true, held, false, 0);
             else
                 Action.Step(hasGuide, tracked, press: true, held: held, back: false, delta: Time.unscaledDeltaTime);
             if (Action.Focused)
@@ -238,11 +266,16 @@ internal static class QuestJournalUiController
         }
 
         int move = ia.Up.WasPressed ? -1 : ia.Down.WasPressed ? 1 : 0;
-        var cmd = info.SeaGuide
-            ? Action.StepSea(QuestTrackingState.TrackedBell, QuestTrackingState.AtReef, move,
+        if (info.GourmandGuide && move == 0)
+            move = Input.GetKeyDown(KeyCode.UpArrow) ? -1 : Input.GetKeyDown(KeyCode.DownArrow) ? 1 : 0;
+        var cmd = info.GourmandGuide
+            ? Action.StepGourmand(info.Ingredients, QuestTrackingState.TrackedRow(info.Asset), move, hover,
+                press, held, cancel || dirBack || ia.Left.WasPressed, Time.unscaledDeltaTime)
+            : info.SeaGuide
+            ? Action.StepSea(QuestTrackingState.TrackedRow(info.Asset), QuestTrackingState.AtReef, move,
                 press, held, cancel || dirBack || ia.Left.WasPressed, Time.unscaledDeltaTime)
             : Action.Step(hasGuide, tracked, press, held, cancel || dirBack, Time.unscaledDeltaTime);
-        if (cmd == JournalCommand.Reject) pages?.Shake(Action.Row);
+        if (info.SeaGuide && cmd == JournalCommand.Reject) pages?.Shake(Action.Row);
         if (!Action.Focused)
         {
             RestoreCursorToRow(clearState: false);
@@ -254,7 +287,7 @@ internal static class QuestJournalUiController
         {
             bool started = isKey
                 ? QuestTrackingState.StartTrackingKey(keyItem)
-                : QuestTrackingState.StartTracking(quest, info.SeaGuide ? Action.Row : -1);
+                : QuestTrackingState.StartTracking(quest, info.SeaGuide || info.GourmandGuide ? Action.Row : -1);
             RestoreCursorToRow(clearState: true);
             SyncVisuals(manager);
             if (started)
@@ -289,6 +322,7 @@ internal static class QuestJournalUiController
 
     private static void RestoreCursorToRow(bool clearState)
     {
+        mouseHold = false;
         if (clearState)
             Action.Reset();
 
@@ -329,11 +363,15 @@ internal static class QuestJournalUiController
             return;
         }
 
-        if (!TryResolveSelection(manager, out _, out _, out var info, out bool isKey, out var quest, out var keyItem))
+        if (!TryResolveSelection(manager, out _, out var assetKey, out var info, out bool isKey, out var quest, out var keyItem))
         {
+            if (Action.Focused) RestoreCursorToRow(clearState: true);
             HideAllVisuals();
             return;
         }
+
+        if (Action.Focused && focusedAsset != assetKey)
+            RestoreCursorToRow(clearState: true);
 
         if (!EnsureVisuals(manager))
             return;
@@ -347,15 +385,18 @@ internal static class QuestJournalUiController
         bool tracked = isKey
             ? QuestTrackingState.IsTrackingKey(keyItem)
             : !hasGuide && QuestTrackingState.IsTracking(quest);
+        gourmandVisible = info.GourmandGuide;
         string key = ResolveConfirmKeyName();
 
         float keyW = key.Length <= 2 ? KeycapMinWidth : Mathf.Max(KeycapWideWidth, 0.55f + key.Length * 0.28f);
         string verb = Action.Details ? "返回"
+            : info.GourmandGuide ? "来查看任务详情"
             : hasGuide ? "查看详情"
             : tracked ? "取消追踪"
             : isKey ? "追踪使用地点"
             : "追踪";
-        float verbW = verb.Length * 0.68f;
+        float verbW = verb.Length * (info.GourmandGuide ? .54f : .68f);
+        if (info.GourmandGuide) keyW = Mathf.Min(keyW, 2.35f);
         float gap = 0.40f;
         float totalW = keyW + gap + verbW;
         float keyCenterX = -totalW * 0.5f + keyW * 0.5f;
@@ -374,11 +415,11 @@ internal static class QuestJournalUiController
 
         if (holdHeaderLabel)
         {
-            bool showHold = (info.SeaGuide || !hasGuide && !tracked) && !Action.Details;
+            bool showHold = info.GourmandGuide || (info.SeaGuide || !hasGuide && !tracked) && !Action.Details;
             holdHeaderLabel.gameObject.SetActive(showHold);
             if (showHold)
             {
-                holdHeaderLabel.text = info.SeaGuide ? "按" : "按住";
+                holdHeaderLabel.text = info.SeaGuide || info.GourmandGuide ? "按" : "按住";
                 holdHeaderLabel.color = Action.Focused
                     ? Color.white
                     : new Color(0.85f, 0.85f, 0.88f, 0.88f);
@@ -405,7 +446,7 @@ internal static class QuestJournalUiController
         if (actionText)
         {
             actionText.text = verb;
-            actionText.fontSize = verb.Length >= 5 ? 5.4f : 6.4f;
+            actionText.fontSize = info.GourmandGuide ? 5.0f : verb.Length >= 5 ? 5.4f : 6.4f;
             actionText.transform.localPosition = new Vector3(verbCenterX, -0.18f, -0.02f);
             actionText.color = Action.Focused
                 ? Color.white
@@ -418,17 +459,26 @@ internal static class QuestJournalUiController
             bool showHint = !string.IsNullOrEmpty(hint);
             hintLabel.gameObject.SetActive(showHint);
             if (showHint)
+            {
                 hintLabel.text = hint;
+                var color = new Color(.68f, .68f, .72f, .95f);
+                if (info.GourmandGuide)
+                {
+                    color = Action.ShowingRejection ? Color.white : new Color(1f, .86f, .66f);
+                }
+                hintLabel.color = color;
+            }
         }
 
         if (pages != null)
         {
             pages.Show(hasGuide && Action.Details, info, uiHost.transform, DescTextField(manager));
-            if (info.SeaGuide && Action.Focused)
+            if ((info.SeaGuide || info.GourmandGuide) && Action.Focused)
             {
                 var cursor = CursorField(manager);
-                var target = Action.Details
-                    ? pages.UpdateBells(Action, key, QuestTrackingState.AtReef, QuestTrackingState.TrackedBell)
+                var target = Action.Details && info.GourmandGuide
+                    ? pages.UpdateFood(Action, info.Ingredients, key, QuestTrackingState.TrackedRow(info.Asset))
+                    : Action.Details ? pages.UpdateBells(Action, key, QuestTrackingState.AtReef, QuestTrackingState.TrackedRow(info.Asset))
                     : null;
                 if (!target) target = buttonRoot.transform;
                 if (cursor && guideCursorTarget != target)
@@ -442,6 +492,7 @@ internal static class QuestJournalUiController
 
     private static void HideAllVisuals()
     {
+        gourmandVisible = mouseHold = false;
         if (!uiHost || !uiHost.activeSelf) return;
         pages?.Restore();
         uiHost.SetActive(false);

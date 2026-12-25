@@ -361,6 +361,12 @@ public static class QuestMapOverlay
         if (!CenterPreview(map, mgr, camera, zone, pos, scope)) { marker?.Hide(); return; }
 
         bool detail = Zoomed(mgr);
+        if (family?.Assets[0] == QuestTrackingCatalog.Gourmand && target.Location.Scene == "Song_09b" &&
+            NativeQuestPins.RestaurantVisible(detail ? map : Wide(mgr)))
+        {
+            marker?.Hide();
+            return;
+        }
         if (detail && caption.Length == 0 && !map.HasAnyMapForZone(zone))
             caption = target.Stage;
         if ((target.Kind == QuestMarkerKind.Zone || target.Stage == "寻找线索") && QuestTrackingState.NativeTrailVisible())
@@ -479,6 +485,10 @@ public static class QuestMapOverlay
             pos += QuestMapMath.Offset(loc,frame);
             caption = "挑战长廊 · 室内示意";
         }
+        // These separate map nodes have no bounds sprite. GameMap projects every
+        // world position in each interior to its own scene transform.
+        else if (loc.Scene is "Halfway_01" or "Ant_08")
+            caption = loc.Scene == "Halfway_01" ? "中途酒馆" : "酒馆地窖";
         else if (loc.Scene == "Bay_Raft") caption = "木筏";
         else if (caption == "") return false;
         return float.IsFinite(pos.x) && float.IsFinite(pos.y) && pos.x > -900;

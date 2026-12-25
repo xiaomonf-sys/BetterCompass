@@ -17,7 +17,7 @@ public static class QuestTrackingState
         else Selection.Sync(gm.playerData, gm.profileID);
     }
 
-    internal static int TrackedBell => Selection.BellIndex;
+    internal static int TrackedRow(string asset) => Current?.Assets[0] == asset ? Selection.GuideIndex : -1;
     private static string Island(GameManager gm)
     {
         // UNDERSEA is shared by multiple destinations. Use the ship's map group.
@@ -32,14 +32,14 @@ public static class QuestTrackingState
 
     public static bool StartTracking(BasicQuestBase quest) => StartTracking(quest, -1);
 
-    internal static bool StartTracking(BasicQuestBase quest, int bellIndex)
+    internal static bool StartTracking(BasicQuestBase quest, int guideIndex)
     {
         var gm = GameManager.UnsafeInstance;
         Sync(gm);
         if (!gm || gm.playerData == null || gm.sceneName == "Menu_Title" || !quest || !quest.IsMapMarkerVisible)
             return false;
-        var info = quest.name == QuestTrackingCatalog.SeaQuest
-            ? Read(QuestTrackingCatalog.ByAsset[quest.name], bellIndex)
+        var info = quest.name is QuestTrackingCatalog.SeaQuest or QuestTrackingCatalog.Gourmand
+            ? Read(QuestTrackingCatalog.ByAsset[quest.name], guideIndex)
             : GetQuestTrackingInfo(quest);
         if (!Selection.Start(info, gm.playerData, gm.profileID)) return false;
         FishingTrackingState.StopTracking();
@@ -92,12 +92,13 @@ public static class QuestTrackingState
             return key && key.CollectedAmount > 0;
         }
         var quest = QuestManager.GetQuest(asset);
-        return quest && quest.IsMapMarkerVisible;
+        return quest && (quest.IsMapMarkerVisible ||
+            asset == QuestTrackingCatalog.Gourmand && quest.IsCompleted && !GameManager.UnsafeInstance.playerData.GotGourmandReward);
     }
 
-    private static QuestTrackingInfo ReadTracked(QuestFamily family) => Read(family, Selection.BellIndex);
+    private static QuestTrackingInfo ReadTracked(QuestFamily family) => Read(family, Selection.GuideIndex);
 
-    private static QuestTrackingInfo Read(QuestFamily family, int bellIndex = -1)
+    private static QuestTrackingInfo Read(QuestFamily family, int guideIndex = -1)
     {
         var gm = GameManager.UnsafeInstance;
         if (!gm || gm.playerData == null || gm.sceneName == "Menu_Title") return null;
@@ -132,7 +133,7 @@ public static class QuestTrackingState
                 _ => false
             }
         };
-        if (!asset.StartsWith("Key:", System.StringComparison.Ordinal))
+        if (asset != QuestTrackingCatalog.Gourmand && !asset.StartsWith("Key:", System.StringComparison.Ordinal))
         {
             var q = QuestManager.GetQuest(asset);
             if (q)
@@ -141,7 +142,26 @@ public static class QuestTrackingState
                     if (target.Counter) p.Items[target.Counter.name] = amount;
             }
         }
-        return QuestTrackingCatalog.Resolve(asset, p, bellIndex);
+        if (asset == QuestTrackingCatalog.Gourmand)
+        {
+            // Quest counters may credit delivered items and omit hidden targets.
+            p.InventoryCount = item => save.Collectables?.GetData(item).Amount ?? 0;
+            var crow = QuestManager.GetQuest("Crow Feathers");
+            p.CrowStarted = crow && (crow.IsAccepted || crow.IsCompleted);
+            p.CrowReady = crow && crow.GetIsReadyToTurnIn(atQuestBoard: false);
+            p.ShortSaved = QuestManager.GetQuest("Save Courier Short")?.IsCompleted == true;
+            p.TallSaved = QuestManager.GetQuest("Save Courier Tall")?.IsCompleted == true;
+            p.Cursed = save.IsAnyCursed;
+            // Belltown's SimpleQuestsShopOwner tests accepted, unfinished orders,
+            // not the number of remaining hits. The custom meat item is handled by Carrying.
+            foreach (var order in QuestManager.GetActiveQuests())
+                if (order && order.name.StartsWith("Courier Delivery ", System.StringComparison.Ordinal))
+                {
+                    p.Delivering = true;
+                    break;
+                }
+        }
+        return QuestTrackingCatalog.Resolve(asset, p, guideIndex);
     }
 
     // The clue FSM does not save an "inspected" bit. Yield whenever any live or cross-scene vanilla trail is running.

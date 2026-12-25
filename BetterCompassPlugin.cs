@@ -10,7 +10,7 @@ using UnityEngine.SceneManagement;
 
 namespace BetterCompass;
 
-[BepInPlugin(Id, "BetterCompass", "1.1.1")]
+[BepInPlugin(Id, "BetterCompass", "1.1.2")]
 [BepInDependency(Characters.KisId, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(Characters.ModMenuId, BepInDependency.DependencyFlags.SoftDependency)]
 [DefaultExecutionOrder(10000)]

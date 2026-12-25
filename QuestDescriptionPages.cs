@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using HarmonyLib;
 using TeamCherry.NestedFadeGroup;
 using TMProOld;
 using UnityEngine;
@@ -16,7 +17,8 @@ internal sealed class QuestDescriptionPages
     private readonly List<Renderer> renderers = new();
     private readonly List<Canvas> canvases = new();
     private readonly Vector3[] corners = new Vector3[4];
-    private NestedFadeGroup guide, feastGuide, seaGuide;
+    private NestedFadeGroup guide, feastGuide, seaGuide, gourmandGuide;
+    private readonly FoodRow[] food = new FoodRow[QuestTrackingCatalog.IngredientCount];
     private readonly BellButton[] bells = new BellButton[QuestTrackingCatalog.Bells.Length];
     private int shaking = -1;
     private float shakeStart;
@@ -72,7 +74,19 @@ internal sealed class QuestDescriptionPages
         if (asset != null && asset != info.Asset) Restore();
         if (details)
         {
-            if (info.SeaGuide)
+            if (info.GourmandGuide)
+            {
+                // Retry assets that were not ready on the previous open, never per frame.
+                if (!showing && gourmandGuide && System.Array.Exists(food, row => !row.HasIcon))
+                {
+                    gourmandGuide.gameObject.SetActive(false);
+                    Object.Destroy(gourmandGuide.gameObject);
+                    gourmandGuide = null;
+                }
+                if (!gourmandGuide) gourmandGuide = BuildGourmand(host, template, info);
+                guide = gourmandGuide;
+            }
+            else if (info.SeaGuide)
             {
                 if (!seaGuide) seaGuide = Build(host, template, true);
                 guide = seaGuide;
@@ -85,7 +99,7 @@ internal sealed class QuestDescriptionPages
             if (asset != info.Asset)
             {
                 asset = info.Asset;
-                if (!info.SeaGuide) heading.text = info.Title;
+                if (!info.SeaGuide && !info.GourmandGuide) heading.text = info.Title;
             }
             for (int i = 0; i < info.Details.Count; i++)
             {
@@ -94,16 +108,24 @@ internal sealed class QuestDescriptionPages
                 if (counts[i].text != text) counts[i].text = text;
             }
         }
+        if (!details && showing && info.GourmandGuide)
+            foreach (var row in food) row.SetShake(0);
         if (showing == details)
         {
             // A native SetDisplay refresh can re-enable the description during a page change.
-            if (details && guide.AlphaSelf > 0f && description.AlphaSelf > 0f)
+            if (details && (info.GourmandGuide ? guide.AlphaSelf >= 1f : guide.AlphaSelf > 0f) && description && description.AlphaSelf > 0f)
                 description.AlphaSelf = 0f;
             return;
         }
         showing = details;
         var outgoing = details ? description : guide;
         var incoming = details ? guide : description;
+        if (info.GourmandGuide)
+        {
+            if (outgoing) outgoing.FadeTo(0f, FadeSeconds, null, true);
+            if (incoming) incoming.FadeTo(1f, FadeSeconds, null, true);
+            return;
+        }
         incoming.FadeTo(0f, 0f);
         outgoing.FadeTo(0f, FadeSeconds, null, true, finished =>
         {
@@ -130,6 +152,132 @@ internal sealed class QuestDescriptionPages
         return action.OnBell ? bells[action.Row].Root : null;
     }
 
+    private NestedFadeGroup BuildGourmand(Transform host, TextMeshPro template, QuestTrackingInfo info)
+    {
+        var root = new GameObject("GourmandGuide") { layer = host.gameObject.layer };
+        root.transform.SetParent(host, false);
+        var group = root.AddComponent<NestedFadeGroup>();
+        group.AlphaSelf = 0;
+        var mesh = template ? template.GetComponent<MeshRenderer>() : null;
+        int layer = mesh ? mesh.sortingLayerID : 0, order = mesh ? mesh.sortingOrder + 2 : 20;
+        var title = QuestJournalUiController.CreateNativeLabel("Title", root.transform, new Vector3(0, -.45f, -.03f),
+            template, 6.2f, Color.white, TextAlignmentOptions.Center, 8, .82f, layer, order);
+        title.text = info.Title;
+        title.gameObject.AddComponent<NestedFadeGroupTextMeshPro>();
+
+        // Reuse the journal's actual Quest Silhouette / Cherry-Sprites-Default pair.
+        var desc = pane.GetComponent<QuestItemDescription>();
+        var counter = desc ? AccessTools.FieldRefAccess<QuestItemDescription, IconCounter>("rangeDisplay")(desc) : null;
+        var icon = counter ? AccessTools.FieldRefAccess<IconCounter, IconCounterItem>("templateItem")(counter) : null;
+        for (int i = 0; i < food.Length; i++)
+            food[i] = new FoodRow(root.transform, template, icon, info.Ingredients[i], i, layer, order);
+        return group;
+    }
+
+    internal Transform UpdateFood(QuestJournalAction action, IngredientRow[] rows, string key, int tracked)
+    {
+        for (int i = 0; i < food.Length; i++)
+            food[i].Update(rows[i], key, tracked == i, action.Row == i ? action.Progress : 0,
+                action.Row == i ? action.ShakeOffset : 0);
+        return action.Row < food.Length ? food[action.Row].Button.Root : null;
+    }
+
+    private sealed class FoodRow
+    {
+        internal readonly BellButton Button;
+        private readonly Transform root;
+        private readonly IconCounterItem icon;
+        private readonly SpriteRenderer image;
+        private readonly Sprite sprite;
+        private readonly NestedFadeGroupSpriteRenderer fade;
+        private readonly TextMeshPro status, hint;
+        internal bool HasIcon => image && sprite && fade && image.sharedMaterial;
+        private bool? silhouette;
+
+        internal FoodRow(Transform parent, TextMeshPro template, IconCounterItem original, IngredientRow row,
+            int index, int layer, int order)
+        {
+            root = new GameObject(row.Item) { layer = parent.gameObject.layer }.transform;
+            root.SetParent(parent, false);
+            root.localPosition = new Vector3(0, QuestJournalAction.RowY(index), 0);
+            TextMeshPro Label(string id, float left, float width, float y, float size, Color color)
+            {
+                var label = QuestJournalUiController.CreateNativeLabel(id, root,
+                    new Vector3(left + width / 2, y, -.03f), template, size, color,
+                    TextAlignmentOptions.Left, width, .78f, layer, order);
+                label.gameObject.AddComponent<NestedFadeGroupTextMeshPro>();
+                return label;
+            }
+            Label("Name", -2.59f, 2.62f, .39f, 4.15f, Color.white).text = row.Name;
+            status = Label("Status", .04f, .95f, .39f, 2.86f, new Color(.94f,.84f,.63f));
+            hint = Label("Prerequisite", -2.59f, 6.42f, -.33f, 3.16f, new Color(.79f,.79f,.82f));
+            Button = new BellButton(root, template, .39f, layer, order, 2.43f);
+            Button.Root.localScale = Vector3.one * .73f;
+
+            // Missing inventory assets must not disable the row or its input.
+            var manager = CollectableItemManager.SilentInstance;
+            if (!manager || !AccessTools.FieldRefAccess<CollectableItemManager, CollectableItemList>("masterList")(manager)) return;
+            var item = CollectableItemManager.GetItemByName(row.Item);
+            sprite = item ? item.GetIcon(CollectableItem.ReadSource.Inventory) : null;
+            if (!sprite || sprite.bounds.size.sqrMagnitude == 0) return;
+
+            var anchor = new GameObject("Icon") { layer = root.gameObject.layer }.transform;
+            anchor.SetParent(root, false);
+            anchor.localPosition = new Vector3(-3.32f, 0, -.02f);
+            if (original && original.GetComponentInChildren<SpriteRenderer>(true))
+            {
+                icon = Object.Instantiate(original, anchor, false);
+                icon.transform.localPosition = Vector3.zero;
+                icon.transform.localScale = Vector3.one;
+                icon.gameObject.SetActive(true);
+                image = icon.GetComponentInChildren<SpriteRenderer>(true);
+            }
+            else
+            {
+                var obj = new GameObject("Sprite") { layer = root.gameObject.layer };
+                obj.transform.SetParent(anchor, false);
+                image = obj.AddComponent<SpriteRenderer>();
+            }
+            fade = image.GetComponent<NestedFadeGroupSpriteRenderer>();
+            if (!fade) fade = image.gameObject.AddComponent<NestedFadeGroupSpriteRenderer>();
+            image.sortingLayerID = layer;
+            image.sortingOrder = order;
+            var bounds = sprite.bounds;
+            float k = 1.06f / Mathf.Max(bounds.size.x, bounds.size.y);
+            image.transform.localScale = Vector3.one * k;
+            image.transform.localPosition = -bounds.center * k;
+        }
+
+        internal void SetShake(float x) => root.localPosition = new Vector3(x, root.localPosition.y, 0);
+
+        internal void Update(IngredientRow row, string key, bool tracked, float progress, float shake)
+        {
+            SetShake(shake);
+            if (status.text != row.Status) status.text = row.Status;
+            if (hint.text != row.Hint) hint.text = row.Hint;
+            Button.Update(key, row.Available, tracked, progress, 0);
+            if (!image || !fade || !sprite || silhouette == row.Silhouette) return;
+            silhouette = row.Silhouette;
+            // SetFilled leaves the prior material in place if its state has none.
+            // Reset to the filled material first; vertex tint alone also works.
+            if (icon)
+            {
+                icon.SetFilled(true);
+                if (row.Silhouette) icon.SetFilled(false);
+            }
+            image.sprite = sprite;
+            if (!image.sharedMaterial) { image.gameObject.SetActive(false); return; }
+            // SetFilled writes both vertex colour and _FlashColor. Keep the
+            // inherited fade alpha, but make the unfilled mask pure black.
+            var tint = row.Silhouette ? Color.black : Color.white;
+            var block = new MaterialPropertyBlock();
+            image.GetPropertyBlock(block);
+            block.SetColor("_FlashColor", tint);
+            image.SetPropertyBlock(block);
+            fade.Color = tint;
+        }
+    }
+
     private sealed class BellButton
     {
         internal readonly Transform Root;
@@ -139,12 +287,12 @@ internal sealed class QuestDescriptionPages
         private string lastKey;
         private bool lastTracked;
 
-        internal BellButton(Transform parent, TextMeshPro template, float y, int layer, int order)
+        internal BellButton(Transform parent, TextMeshPro template, float y, int layer, int order, float x = 2.05f)
         {
             var obj = new GameObject("BellAction") { layer = parent.gameObject.layer };
             Root = obj.transform;
             Root.SetParent(parent, false);
-            origin = Root.localPosition = new Vector3(2.05f, y, -.04f);
+            origin = Root.localPosition = new Vector3(x, y, -.04f);
             var box = obj.AddComponent<BoxCollider2D>();
             box.size = new Vector2(3.85f, 1.04f);
             box.isTrigger = true;

@@ -24,8 +24,29 @@ internal static class NativeQuestPins
     private static readonly Dictionary<string, List<QuestMapMarker>> Pins = new();
     private static GameMap indexed;
 
+    // The game activates the delivery marker independently of our quest index.
+    // Yield only on the displayed map; the minimap still needs our exact point.
+    private static Component deliveryMap;
+    private static readonly List<QuestMapMarker> deliveryPins = new();
+
+    internal static bool RestaurantVisible(Component map)
+    {
+        if (!map) return false;
+        if (deliveryMap != map)
+        {
+            deliveryMap = map;
+            map.GetComponentsInChildren(true, deliveryPins);
+            deliveryPins.RemoveAll(pin => !Item(pin) || Item(pin).name != "Courier Supplies Gourmand");
+        }
+        foreach (var pin in deliveryPins)
+            if (pin && pin.gameObject.activeInHierarchy) return true;
+        return false;
+    }
+
     internal static void Clear()
     {
+        deliveryMap = null;
+        deliveryPins.Clear();
         indexed = null;
         Pins.Clear();
     }
@@ -40,8 +61,7 @@ internal static class NativeQuestPins
             {
                 var item = Item(pin);
                 var q = Quest(pin);
-                string key = item ? (item.name == "Courier Supplies Gourmand" ? "Great Gourmand" : null)
-                                  : q ? q.name : null;
+                string key = !item && q ? q.name : null;
                 if (key == null) continue;
                 if (!Pins.TryGetValue(key, out var group)) Pins.Add(key, group = new());
                 group.Add(pin);
@@ -66,7 +86,6 @@ internal static class NativeQuestPins
         }
         var pin = Find(gm.gameMap, asset);
         if (!pin) return null;
-        if (asset == "Great Gourmand" && !QuestManager.GetQuest(asset).IsMapMarkerVisible) return null;
         if (asset.StartsWith("Courier Delivery ", StringComparison.Ordinal) && Quest(pin) is FullQuestBase delivery)
         {
             bool carrying = false;
